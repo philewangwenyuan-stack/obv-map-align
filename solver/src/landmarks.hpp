@@ -4,7 +4,7 @@
 
 namespace obv {
 
-enum class AlignmentMode { equal_walls, interior_weighted, landmarks };
+enum class AlignmentMode { automatic, equal_walls, interior_weighted, landmarks, partial_overlap };
 
 struct LandmarkPair {
     std::string id;
@@ -16,7 +16,7 @@ struct LandmarkPair {
 };
 
 struct AlignmentConfig {
-    AlignmentMode mode = AlignmentMode::interior_weighted;
+    AlignmentMode mode = AlignmentMode::automatic;
     double wall_tolerance = 0.10;
     double interior_weight = 0.85;
     double fit_rmse_limit = 0.10;

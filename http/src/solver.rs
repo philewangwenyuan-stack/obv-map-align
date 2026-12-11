@@ -13,7 +13,7 @@ use tempfile::TempDir;
 use tokio::{process::Command, task::spawn_blocking, time::timeout};
 
 const MAX_YAML_BYTES: usize = 256 * 1024;
-const MAX_MAP_PIXELS: u64 = 8_000_000;
+const MAX_MAP_PIXELS: u64 = 24_000_000;
 
 #[derive(Clone, Copy)]
 pub enum Operation {

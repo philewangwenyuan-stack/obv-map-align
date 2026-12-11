@@ -3,6 +3,8 @@ services:
     build: .
     image: obv-map-align:local
     init: true
+    environment:
+      OBV_SOLVER_THREADS: "${OBV_SOLVER_THREADS:-8}"
     ports:
       - "127.0.0.1:${OBV_PORT:-8765}:8765"
     read_only: true

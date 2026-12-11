@@ -2,9 +2,11 @@
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <opencv2/core/utility.hpp>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -17,6 +19,7 @@ namespace {
 
 constexpr double pi = 3.14159265358979323846;
 constexpr double degree = pi / 180;
+constexpr double partial_wall_weight = 0.65;
 
 struct Rotation {
     double c;
@@ -121,14 +124,89 @@ bool distinct(Pose first, Pose second, cv::Point2d pivot) {
     return cv::norm(a - b) > 0.75 || std::abs(std::remainder(first.yaw - second.yaw, 2 * pi)) > 4 * degree;
 }
 
+// Tiled valid cross-correlation. Each reference tile includes the template halo
+// to its right and below so the retained output contains no circular wraparound.
+class PartialCorrelation {
+public:
+    struct Workspace {
+        cv::Mat wall_spectrum, free_spectrum, combined, free_product;
+    };
+
+    PartialCorrelation(const cv::Mat& wall, const cv::Mat& free, int pattern_side)
+        : output_size_(wall.cols - pattern_side + 1, wall.rows - pattern_side + 1),
+          fft_size_(fft_side(output_size_.width, pattern_side),
+                    fft_side(output_size_.height, pattern_side)) {
+        const cv::Size stride = fft_size_ - cv::Size(pattern_side - 1, pattern_side - 1);
+        for (int y = 0; y < output_size_.height; y += stride.height) {
+            for (int x = 0; x < output_size_.width; x += stride.width) {
+                const cv::Rect input(x, y, std::min(fft_size_.width, wall.cols - x),
+                                     std::min(fft_size_.height, wall.rows - y));
+                const cv::Rect output(x, y, input.width - pattern_side + 1,
+                                      input.height - pattern_side + 1);
+                tiles_.push_back({output, spectrum(wall(input)), spectrum(free(input))});
+            }
+        }
+    }
+
+    void correlate(const cv::Mat& wall_pattern, const cv::Mat& free_pattern,
+                   double wall_weight, double free_weight, Workspace& work, cv::Mat& scores) const {
+        transform(wall_pattern, work.wall_spectrum);
+        transform(free_pattern, work.free_spectrum);
+        scores.create(output_size_, CV_32F);
+        for (const auto& tile : tiles_) {
+            cv::mulSpectrums(tile.wall, work.wall_spectrum, work.combined, 0, true);
+            cv::mulSpectrums(tile.free, work.free_spectrum, work.free_product, 0, true);
+            // Linearity lets both weighted spectra share one inverse transform.
+            cv::addWeighted(work.combined, wall_weight, work.free_product, free_weight, 0, work.combined);
+            cv::dft(work.combined, work.combined, cv::DFT_INVERSE | cv::DFT_SCALE, tile.output.height);
+            work.combined(cv::Rect(0, 0, tile.output.width, tile.output.height)).copyTo(scores(tile.output));
+        }
+    }
+
+private:
+    struct Tile {
+        cv::Rect output;
+        cv::Mat wall, free;
+    };
+
+    static int fft_side(int output_side, int pattern_side) {
+        constexpr int min_fft_side = 256, max_fft_side = 1024;
+        const int halo = pattern_side - 1;
+        const int desired = cvRound(4.5 * pattern_side) + halo;
+        return cv::getOptimalDFTSize(std::min(output_side + halo,
+                                              std::clamp(desired, min_fft_side, max_fft_side)));
+    }
+
+    cv::Mat spectrum(const cv::Mat& source) const {
+        cv::Mat result;
+        transform(source, result);
+        return result;
+    }
+
+    void transform(const cv::Mat& source, cv::Mat& buffer) const {
+        buffer.create(fft_size_, CV_32F);
+        // The real DFT uses packed spectra. Rows below the source are implicit zeros.
+        buffer.rowRange(0, source.rows).setTo(0);
+        source.copyTo(buffer(cv::Rect(0, 0, source.cols, source.rows)));
+        cv::dft(buffer, buffer, 0, source.rows);
+    }
+
+    cv::Size output_size_, fft_size_;
+    std::vector<Tile> tiles_;
+};
+
 std::vector<Candidate> coarse_search(const Grid& reference, const std::vector<cv::Point2d>& fixed,
-                                     const std::vector<cv::Point2d>& moving, double tolerance) {
+                                     const std::vector<cv::Point2d>& moving, double tolerance,
+                                     const std::vector<cv::Point2d>& moving_free = {}) {
+    const bool partial = !moving_free.empty();
     const auto centre = centroid(moving);
     double radius = 0;
     for (auto p : moving) radius = std::max(radius, cv::norm(p - centre));
-    const double step = std::max({0.15, 2 * reference.resolution, radius / 230,
-                                 reference.cells.cols * reference.resolution / 450,
-                                 reference.cells.rows * reference.resolution / 450});
+    for (auto p : moving_free) radius = std::max(radius, cv::norm(p - centre));
+    const double max_side = partial ? 900 : 450;
+    const double step = std::max({partial ? 0.30 : 0.15, 2 * reference.resolution, radius / 230,
+                                 reference.cells.cols * reference.resolution / max_side,
+                                 reference.cells.rows * reference.resolution / max_side});
     const int pad = static_cast<int>(std::ceil(radius / step)) + 2;
     const int width = static_cast<int>(std::ceil(reference.cells.cols * reference.resolution / step));
     const int height = static_cast<int>(std::ceil(reference.cells.rows * reference.resolution / step));
@@ -138,34 +216,65 @@ std::vector<Candidate> coarse_search(const Grid& reference, const std::vector<cv
         wall.at<unsigned char>(cvRound(p.y / step) + field_border,
                                cvRound(p.x / step) + field_border) = 0;
     }
-    cv::Mat field, correlation;
+    cv::Mat field;
     cv::distanceTransform(wall, field, cv::DIST_L2, cv::DIST_MASK_PRECISE);
     field *= step / std::max(1.6 * step, tolerance);
     cv::multiply(field, field, field, -1);
     cv::exp(field, field);
+    const int pattern_side = 2 * pad + 1;
+    std::optional<PartialCorrelation> partial_correlation;
+    if (partial) {
+        const cv::Mat mask = reference.cells == free;
+        cv::Mat free_mask, low_resolution, free_field;
+        mask.convertTo(free_mask, CV_32F, 1.0 / 255);
+        cv::resize(free_mask, low_resolution, {width, height}, 0, 0, cv::INTER_AREA);
+        cv::copyMakeBorder(low_resolution, free_field, field_border, field_border,
+                           field_border, field_border, cv::BORDER_CONSTANT, cv::Scalar(0));
+        partial_correlation.emplace(field, free_field, pattern_side);
+        field.release();
+    }
 
+    constexpr int angle_count = 180, peaks_per_angle = 3;
+    std::array<std::array<Candidate, peaks_per_angle>, angle_count> peaks{};
+    const int r = std::max(2, cvRound((partial ? 2.5 : 0.75) / step));
+    cv::parallel_for_(cv::Range(0, angle_count), [&](const cv::Range& range) {
+        cv::Mat pattern(pattern_side, pattern_side, CV_32F), free_pattern, correlation;
+        if (partial) free_pattern.create(pattern.size(), pattern.type());
+        PartialCorrelation::Workspace workspace;
+        for (int angle_index = range.start; angle_index < range.end; ++angle_index) {
+            const double yaw = (2 * angle_index - 180) * degree;
+            const Rotation rotate(yaw);
+            const auto rasterize = [&](const auto& points, cv::Mat& raster) {
+                raster.setTo(0);
+                for (auto p : points) {
+                    const auto q = rotate(p - centre) / step;
+                    raster.at<float>(cvRound(q.y) + pad, cvRound(q.x) + pad) += 1;
+                }
+            };
+            rasterize(moving, pattern);
+            if (partial) {
+                rasterize(moving_free, free_pattern);
+                partial_correlation->correlate(pattern, free_pattern, partial_wall_weight / moving.size(),
+                                               (1 - partial_wall_weight) / moving_free.size(), workspace, correlation);
+            } else {
+                cv::matchTemplate(field, pattern, correlation, cv::TM_CCORR);
+            }
+            // Each angle writes its own peaks. Padding allows centroids outside the reference.
+            for (auto& peak : peaks[angle_index]) {
+                double score;
+                cv::Point location;
+                cv::minMaxLoc(correlation, nullptr, &score, nullptr, &location);
+                const auto position = cv::Point2d(location - cv::Point{pad, pad}) * step;
+                peak = {{position - rotate(centre), yaw}, partial ? score : score / moving.size()};
+                cv::rectangle(correlation, cv::Rect(location.x - r, location.y - r, 2 * r + 1, 2 * r + 1),
+                              cv::Scalar(-1), cv::FILLED);
+            }
+        }
+    }, std::min(angle_count, 2 * std::max(1, cv::getNumThreads())));
     std::vector<Candidate> candidates;
-    cv::Mat pattern(2 * pad + 1, 2 * pad + 1, CV_32F);
-    for (int angle = -180; angle < 180; angle += 2) {
-        const double yaw = angle * degree;
-        const Rotation rotate(yaw);
-        pattern.setTo(0);
-        for (auto p : moving) {
-            const auto q = rotate(p - centre) / step;
-            pattern.at<float>(cvRound(q.y) + pad, cvRound(q.x) + pad) += 1;
-        }
-        cv::matchTemplate(field, pattern, correlation, cv::TM_CCORR);
-        // Allow the moving centroid to lie outside the reference bounds.
-        for (int peak = 0; peak < 3; ++peak) {
-            double score;
-            cv::Point location;
-            cv::minMaxLoc(correlation, nullptr, &score, nullptr, &location);
-            const auto position = cv::Point2d(location - cv::Point{pad, pad}) * step;
-            candidates.push_back({{position - rotate(centre), yaw}, score / moving.size()});
-            const int r = std::max(2, cvRound(0.75 / step));
-            cv::rectangle(correlation, cv::Rect(location.x - r, location.y - r, 2 * r + 1, 2 * r + 1),
-                          cv::Scalar(-1), cv::FILLED);
-        }
+    candidates.reserve(angle_count * peaks_per_angle);
+    for (const auto& angle_peaks : peaks) {
+        candidates.insert(candidates.end(), angle_peaks.begin(), angle_peaks.end());
     }
     std::sort(candidates.begin(), candidates.end(), [](auto a, auto b) { return a.score > b.score; });
     std::vector<Candidate> shortlist;
@@ -221,6 +330,101 @@ double known_overlap(const std::vector<cv::Point2d>& points, const Grid& other, 
     std::size_t count = 0;
     for (auto p : points) count += cell_at(other, rotate(p) + transform.origin) != unknown;
     return double(count) / std::max<std::size_t>(1, points.size());
+}
+
+template <typename Score>
+void refine_candidates(std::vector<Candidate>& candidates, cv::Point2d centre,
+                       double tolerance, Score score) {
+    for (auto& c : candidates) {
+        for (const double scale : {std::max(0.32, 2 * tolerance), std::max(0.18, 1.4 * tolerance), tolerance}) {
+            c.score = score(c.pose, scale);
+            const double xy = scale * 0.45;
+            const double yaw = (scale / std::max(2.0, cv::norm(centre))) * 0.8;
+            for (int level = 0; level < 3; ++level) {
+                const double shrink = std::ldexp(1.0, -level);
+                for (int iteration = 0; iteration < 12; ++iteration) {
+                    Candidate best = c;
+                    for (const auto direction : {-1, 1}) {
+                        for (int axis = 0; axis < 3; ++axis) {
+                            Pose p = c.pose;
+                            if (axis == 0) p.origin.x += direction * xy * shrink;
+                            if (axis == 1) p.origin.y += direction * xy * shrink;
+                            if (axis == 2) {
+                                p.yaw = std::remainder(p.yaw + direction * yaw * shrink, 2 * pi);
+                                p.origin += Rotation(c.pose.yaw)(centre) - Rotation(p.yaw)(centre);
+                            }
+                            const double value = score(p, scale);
+                            if (value > best.score + 1e-8) best = {p, value};
+                        }
+                    }
+                    if (best.score <= c.score) break;
+                    c = best;
+                }
+            }
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](auto a, auto b) { return a.score > b.score; });
+}
+
+void select_candidate(Match& result, const std::vector<Candidate>& candidates, cv::Point2d centre) {
+    const auto& best = candidates.front();
+    result.candidate_in_reference = best.pose;
+    result.quality.score = best.score;
+    for (const auto& c : candidates) {
+        if (distinct(best.pose, c.pose, centre)) {
+            result.quality.runner_up_score = c.score;
+            break;
+        }
+    }
+}
+
+void evaluate_walls(Match& result, const Grid& reference, const Grid& moving,
+                    const std::vector<cv::Point2d>& fixed_walls, const std::vector<cv::Point2d>& moving_walls,
+                    const cv::Mat& fixed_distance, const cv::Mat& moving_distance, Pose pose, double tolerance) {
+    auto& q = result.quality;
+    std::set<std::pair<int, int>> tiles;
+    const auto forward = check_walls(moving_walls, reference, fixed_distance, pose, tolerance, &tiles);
+    const auto backward = check_walls(fixed_walls, moving, moving_distance, inverse(pose), tolerance);
+    q.moving_wall_match = forward.matched;
+    q.reference_wall_match = backward.matched;
+    q.moving_wall_observed = forward.observed;
+    q.reference_wall_observed = backward.observed;
+    q.occupied_free_conflict = double(forward.conflicts + backward.conflicts) /
+                               std::max<std::size_t>(1, forward.count + backward.count);
+    q.observed_overlap = std::min(
+        known_overlap(mask_points(moving.cells != unknown, moving.resolution), reference, pose),
+        known_overlap(mask_points(reference.cells != unknown, reference.resolution), moving, inverse(pose)));
+    q.supported_tiles = static_cast<int>(tiles.size());
+    if (q.observed_overlap < 0.25) result.reasons.push_back("low_observed_overlap");
+    if (std::min(q.moving_wall_observed, q.reference_wall_observed) < 0.35)
+        result.reasons.push_back("insufficient_wall_coverage");
+    if (std::min(q.moving_wall_match, q.reference_wall_match) < 0.65)
+        result.reasons.push_back("low_bidirectional_wall_match");
+    if (q.occupied_free_conflict > 0.20) result.reasons.push_back("occupied_free_conflict");
+    if (q.supported_tiles < 4) result.reasons.push_back("limited_spatial_support");
+    if (q.runner_up_score && q.score - *q.runner_up_score < 0.04)
+        result.reasons.push_back("ambiguous_runner_up");
+}
+
+cv::Rect overlap_crop(const Grid& reference, const Grid& moving, Pose moving_pose) {
+    const auto footprint = corners(moving, moving_pose);
+    auto lower = footprint.front(), upper = lower;
+    for (auto p : footprint) {
+        lower.x = std::min(lower.x, p.x);
+        lower.y = std::min(lower.y, p.y);
+        upper.x = std::max(upper.x, p.x);
+        upper.y = std::max(upper.y, p.y);
+    }
+    const auto limit = [](double coordinate, int size) {
+        return static_cast<int>(std::clamp(coordinate, 0.0, static_cast<double>(size)));
+    };
+    constexpr double margin = 1.0;
+    const auto r = reference.resolution;
+    const int x0 = limit(std::floor((lower.x - margin) / r), reference.cells.cols);
+    const int x1 = limit(std::ceil((upper.x + margin) / r), reference.cells.cols);
+    const int y0 = limit(std::floor((lower.y - margin) / r), reference.cells.rows);
+    const int y1 = limit(std::ceil((upper.y + margin) / r), reference.cells.rows);
+    return {x0, y0, x1 - x0, y1 - y0};
 }
 
 } // namespace
@@ -324,67 +528,12 @@ Match align_maps(const Grid& reference, const Grid& moving, std::optional<Pose> 
             wall_score(fixed_interior, moving_interior_distance, moving.resolution, backward, scale));
         return std::lerp(global, interior, result.interior_objective_weight);
     };
-    for (auto& c : candidates) {
-        for (const double scale : {std::max(0.32, 2 * tolerance), std::max(0.18, 1.4 * tolerance), tolerance}) {
-            c.score = score(c.pose, scale);
-            const double xy = scale * 0.45;
-            const double yaw = (scale / std::max(2.0, cv::norm(centre))) * 0.8;
-            for (int level = 0; level < 3; ++level) {
-                const double shrink = std::ldexp(1.0, -level);
-                for (int iteration = 0; iteration < 12; ++iteration) {
-                    Candidate best = c;
-                    for (const auto direction : {-1, 1}) {
-                        for (int axis = 0; axis < 3; ++axis) {
-                            Pose p = c.pose;
-                            if (axis == 0) p.origin.x += direction * xy * shrink;
-                            if (axis == 1) p.origin.y += direction * xy * shrink;
-                            if (axis == 2) {
-                                p.yaw = std::remainder(p.yaw + direction * yaw * shrink, 2 * pi);
-                                p.origin += Rotation(c.pose.yaw)(centre) - Rotation(p.yaw)(centre);
-                            }
-                            const double value = score(p, scale);
-                            if (value > best.score + 1e-8) best = {p, value};
-                        }
-                    }
-                    if (best.score <= c.score) break;
-                    c = best;
-                }
-            }
-        }
-    }
-    std::sort(candidates.begin(), candidates.end(), [](auto a, auto b) { return a.score > b.score; });
+    refine_candidates(candidates, centre, tolerance, score);
+    select_candidate(result, candidates, centre);
     const auto best = candidates.front();
-    result.candidate_in_reference = best.pose;
     auto& q = result.quality;
-    q.score = best.score;
-    for (const auto& c : candidates) {
-        if (distinct(best.pose, c.pose, centre)) {
-            q.runner_up_score = c.score;
-            break;
-        }
-    }
-    std::set<std::pair<int, int>> tiles;
-    const auto forward = check_walls(moving_walls, reference, fixed_distance, best.pose, tolerance, &tiles);
-    const auto backward = check_walls(fixed_walls, moving, moving_distance, inverse(best.pose), tolerance);
-    q.moving_wall_match = forward.matched;
-    q.reference_wall_match = backward.matched;
-    q.moving_wall_observed = forward.observed;
-    q.reference_wall_observed = backward.observed;
-    q.occupied_free_conflict = double(forward.conflicts + backward.conflicts) /
-                               std::max<std::size_t>(1, forward.count + backward.count);
-    q.observed_overlap = std::min(
-        known_overlap(mask_points(moving.cells != unknown, moving.resolution), reference, best.pose),
-        known_overlap(mask_points(reference.cells != unknown, reference.resolution), moving, inverse(best.pose)));
-    q.supported_tiles = static_cast<int>(tiles.size());
-    if (q.observed_overlap < 0.25) result.reasons.push_back("low_observed_overlap");
-    if (std::min(q.moving_wall_observed, q.reference_wall_observed) < 0.35)
-        result.reasons.push_back("insufficient_wall_coverage");
-    if (std::min(q.moving_wall_match, q.reference_wall_match) < 0.65)
-        result.reasons.push_back("low_bidirectional_wall_match");
-    if (q.occupied_free_conflict > 0.20) result.reasons.push_back("occupied_free_conflict");
-    if (q.supported_tiles < 4) result.reasons.push_back("limited_spatial_support");
-    if (q.runner_up_score && q.score - *q.runner_up_score < 0.04)
-        result.reasons.push_back("ambiguous_runner_up");
+    evaluate_walls(result, reference, moving, fixed_walls, moving_walls,
+                   fixed_distance, moving_distance, best.pose, tolerance);
     if (!fixed_interior_distance.empty()) {
         std::set<std::pair<int, int>> interior_tiles;
         const auto a = check_walls(moving_interior, reference, fixed_interior_distance,
@@ -402,8 +551,88 @@ Match align_maps(const Grid& reference, const Grid& moving, std::optional<Pose> 
     return result;
 }
 
+Match align_partial(const Grid& reference, const Grid& moving, std::optional<Pose> initial,
+                    double tolerance) {
+    const cv::Mat fixed_mask = reference.cells == occupied, moving_mask = moving.cells == occupied;
+    const auto fixed_walls = mask_points(fixed_mask, reference.resolution);
+    const auto moving_walls = mask_points(moving_mask, moving.resolution);
+    const auto moving_free = mask_points(moving.cells == free, moving.resolution);
+    Match result;
+    if (fixed_walls.size() < 20 || moving_walls.size() < 20) {
+        result.status = "no_match";
+        result.reasons.push_back("insufficient_wall_pixels");
+        return result;
+    }
+    if (moving_free.size() < 20 || cv::countNonZero(reference.cells == free) < 20) {
+        result.status = "no_match";
+        result.reasons.push_back("insufficient_free_space");
+        return result;
+    }
+
+    const auto centre = centroid(moving_walls);
+    auto candidates = coarse_search(reference, fixed_walls, moving_walls, tolerance, moving_free);
+    if (initial) candidates.push_back({*initial, 0});
+    const auto fixed_distance = distance_field(fixed_mask, reference.resolution);
+    const cv::Mat free_mask = reference.cells == free;
+    cv::Mat free_field;
+    free_mask.convertTo(free_field, CV_32F, 1.0 / 255);
+    const auto free_score = [&](Pose pose) {
+        const Rotation rotate(pose.yaw);
+        const auto stride = std::max<std::size_t>(1, (moving_free.size() + 3999) / 4000);
+        double sum = 0;
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < moving_free.size(); i += stride, ++count) {
+            const auto point = (rotate(moving_free[i]) + pose.origin) / reference.resolution -
+                               cv::Point2d{0.5, 0.5};
+            const auto value = distance_at(free_field, point);
+            if (std::isfinite(value)) sum += value;
+        }
+        return sum / static_cast<double>(count);
+    };
+    const auto score = [&](Pose pose, double scale) {
+        const double walls = wall_score(moving_walls, fixed_distance, reference.resolution, pose, 2 * scale);
+        return std::lerp(free_score(pose), walls, partial_wall_weight);
+    };
+    refine_candidates(candidates, centre, tolerance, score);
+    select_candidate(result, candidates, centre);
+    const auto pose = *result.candidate_in_reference;
+    result.quality.moving_free_space_agreement = free_score(pose);
+    const auto crop = overlap_crop(reference, moving, pose);
+    if (crop.empty()) {
+        result.status = "needs_review";
+        result.reasons.push_back("low_observed_overlap");
+        return result;
+    }
+    result.reference_crop = crop;
+    Grid local = reference;
+    local.cells = reference.cells(crop);
+    const auto local_walls = mask_points(local.cells == occupied, local.resolution);
+    if (local_walls.size() < 20) {
+        result.status = "needs_review";
+        result.reasons.push_back("insufficient_wall_pixels");
+        return result;
+    }
+    const Pose local_pose{pose.origin - cv::Point2d(crop.tl()) * local.resolution, pose.yaw};
+    evaluate_walls(result, local, moving, local_walls, moving_walls, fixed_distance(crop),
+                   distance_field(moving_mask, moving.resolution), local_pose, tolerance);
+    if (*result.quality.moving_free_space_agreement < 0.55)
+        result.reasons.push_back("low_moving_free_space_agreement");
+    const auto& quality = result.quality;
+    if (quality.moving_wall_match * quality.moving_wall_observed < 0.55)
+        result.reasons.push_back("low_moving_wall_support");
+    result.status = result.reasons.empty() ? "accepted" : "needs_review";
+    return result;
+}
+
 cv::Mat overlay(const Grid& reference, const Grid& moving, std::optional<Pose> candidate,
-                const std::string& status, const std::optional<LandmarkQuality>& landmarks) {
+                const std::string& status, const std::optional<LandmarkQuality>& landmarks,
+                std::optional<cv::Rect> reference_crop) {
+    if (reference_crop) {
+        Grid local = reference;
+        local.cells = reference.cells(*reference_crop);
+        if (candidate) candidate->origin -= cv::Point2d(reference_crop->tl()) * reference.resolution;
+        return overlay(local, moving, candidate, status, landmarks);
+    }
     auto bounds = corners(reference, {});
     if (candidate) {
         const auto moving_corners = corners(moving, *candidate);

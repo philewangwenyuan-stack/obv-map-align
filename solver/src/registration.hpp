@@ -42,6 +42,7 @@ struct Quality {
     int supported_tiles{};
     std::optional<double> runner_up_score;
     std::optional<InteriorQuality> interior;
+    std::optional<double> moving_free_space_agreement;
 };
 
 struct LandmarkError {
@@ -67,6 +68,7 @@ struct Match {
     std::vector<std::string> reasons;
     double interior_objective_weight{};
     std::optional<LandmarkQuality> landmarks;
+    std::optional<cv::Rect> reference_crop; // Column and row from the reference grid's lower-left.
 };
 
 Grid load_grid(const std::filesystem::path& pgm, const std::filesystem::path& yaml);
@@ -77,7 +79,10 @@ std::vector<cv::Point2d> corners(const Grid& grid, Pose pose);
 Match align_maps(const Grid& reference, const Grid& moving,
                  std::optional<Pose> initial_in_reference, double wall_tolerance,
                  double interior_weight = 0.85);
+Match align_partial(const Grid& reference, const Grid& moving,
+                    std::optional<Pose> initial_in_reference, double wall_tolerance);
 cv::Mat overlay(const Grid& reference, const Grid& moving, std::optional<Pose> candidate,
-                const std::string& status, const std::optional<LandmarkQuality>& landmarks = {});
+                const std::string& status, const std::optional<LandmarkQuality>& landmarks = {},
+                std::optional<cv::Rect> reference_crop = {});
 
 } // namespace obv

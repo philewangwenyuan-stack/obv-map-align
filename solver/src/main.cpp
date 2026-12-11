@@ -2,8 +2,12 @@
 #include "landmarks.hpp"
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/core/utility.hpp>
 
+#include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -20,6 +24,18 @@ namespace fs = std::filesystem;
 using Options = std::map<std::string, std::vector<std::string>>;
 
 constexpr double degrees = 180 / 3.14159265358979323846;
+
+int solver_threads() {
+    const char* setting = std::getenv("OBV_SOLVER_THREADS");
+    if (!setting) return std::clamp(cv::getNumberOfCPUs(), 1, 8);
+    const std::string_view text(setting);
+    int threads = 0;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, threads);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || threads < 1 || threads > 64)
+        throw std::runtime_error("OBV_SOLVER_THREADS must be an integer from 1 to 64");
+    return threads;
+}
 
 void usage() {
     std::cout << R"(OBV occupancy grid alignment (metres, radians, +yaw counterclockwise)
@@ -209,14 +225,31 @@ int align(int argc, char** argv) {
     }
     if (options.contains("--wall-tolerance")) config.wall_tolerance = number(required(options, "--wall-tolerance"));
     if (config.wall_tolerance <= 0) throw std::runtime_error("Wall tolerance must be positive");
-    const auto match = config.mode == obv::AlignmentMode::landmarks ?
-        obv::align_landmarks(reference, moving, config) :
-        obv::align_maps(reference, moving, initial ?
-            std::optional(obv::compose(obv::inverse(*anchor), *initial)) : std::nullopt,
-            config.wall_tolerance, config.mode == obv::AlignmentMode::equal_walls ? 0 : config.interior_weight);
-    std::optional<Pose> candidate, delta, slam_candidate;
+    if (config.mode == obv::AlignmentMode::automatic) {
+        const auto area = [](const Grid& g) {
+            return (g.cells.cols * g.resolution) * (g.cells.rows * g.resolution);
+        };
+        config.mode = area(reference) >= 4 * area(moving) ? obv::AlignmentMode::partial_overlap :
+                                                            obv::AlignmentMode::interior_weighted;
+    }
+    std::optional<Pose> seed;
+    if (initial) seed.emplace(obv::compose(obv::inverse(*anchor), *initial));
+    const auto match = [&] {
+        switch (config.mode) {
+            case obv::AlignmentMode::landmarks: return obv::align_landmarks(reference, moving, config);
+            case obv::AlignmentMode::partial_overlap:
+                return obv::align_partial(reference, moving, seed, config.wall_tolerance);
+            default:
+                return obv::align_maps(reference, moving, seed, config.wall_tolerance,
+                    config.mode == obv::AlignmentMode::equal_walls ? 0 : config.interior_weight);
+        }
+    }();
+    std::optional<Pose> candidate, centre, delta, slam_candidate;
     if (match.candidate_in_reference) {
         candidate = obv::compose(*anchor, *match.candidate_in_reference);
+        const cv::Point2d half_size{moving.cells.cols * moving.resolution / 2,
+                                   moving.cells.rows * moving.resolution / 2};
+        centre = obv::compose(*candidate, {half_size, 0});
         if (initial) delta = obv::correction(*initial, *candidate);
         slam_candidate = obv::compose(*candidate, obv::inverse(moving.grid_in_slam));
     }
@@ -230,18 +263,32 @@ int align(int argc, char** argv) {
          << "\n  \"reference_grid_pose_in_obv\": " << pose_json(anchor)
          << ",\n  \"moving_initial_grid_pose_in_obv\": " << pose_json(initial)
          << ",\n  \"aligned_grid_pose_in_obv\": " << pose_json(accepted ? candidate : std::nullopt)
+         << ",\n  \"aligned_image_center_in_obv\": " << pose_json(accepted ? centre : std::nullopt)
          << ",\n  \"correction_in_obv\": " << delta_json(accepted ? delta : std::nullopt)
          << ",\n  \"candidate_grid_pose_in_obv\": " << pose_json(candidate)
+         << ",\n  \"candidate_image_center_in_obv\": " << pose_json(centre)
          << ",\n  \"candidate_correction_in_obv\": " << delta_json(delta)
          << ",\n  \"candidate_slam_origin_in_obv\": " << pose_json(slam_candidate)
          << ",\n  \"reference_yaml_image_name_mismatch\": " << reference.image_name_mismatch
          << ",\n  \"moving_yaml_image_name_mismatch\": " << moving.image_name_mismatch
          << ",\n  \"wall_tolerance_m\": " << config.wall_tolerance
          << ",\n  \"interior_objective_weight\": " << match.interior_objective_weight
-         << ",\n  \"quality\": ";
+         << ",\n  \"matched_reference_roi\": ";
+    if (match.reference_crop) {
+        const auto crop = *match.reference_crop;
+        const auto crop_pose = obv::compose(*anchor, {cv::Point2d(crop.tl()) * reference.resolution, 0});
+        json << "{\"column\": " << crop.x << ", \"row_from_bottom\": " << crop.y
+             << ", \"width\": " << crop.width << ", \"height\": " << crop.height
+             << ", \"grid_pose_in_obv\": " << pose_json(crop_pose) << "}";
+    } else {
+        json << "null";
+    }
+    json << ",\n  \"quality\": ";
     if (candidate && !match.landmarks) {
         json << "{\n    \"score\": " << q.score << ",\n    \"runner_up_score\": ";
         if (q.runner_up_score) json << *q.runner_up_score; else json << "null";
+        if (q.moving_free_space_agreement)
+            json << ",\n    \"moving_free_space_agreement\": " << *q.moving_free_space_agreement;
         json << ",\n    \"moving_wall_match\": " << q.moving_wall_match
              << ",\n    \"reference_wall_match\": " << q.reference_wall_match
              << ",\n    \"moving_wall_observed\": " << q.moving_wall_observed
@@ -274,7 +321,7 @@ int align(int argc, char** argv) {
     json << "]\n}\n";
     std::vector<unsigned char> png;
     if (!cv::imencode(".png", obv::overlay(reference, moving, match.candidate_in_reference,
-                                           match.status, match.landmarks), png))
+                                           match.status, match.landmarks, match.reference_crop), png))
         throw std::runtime_error("Unable to encode overlay");
     write_file(overlay_path, reinterpret_cast<const char*>(png.data()), png.size());
     report(options, json.str());
@@ -291,7 +338,10 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (command == "place") return place(argc, argv);
-        if (command == "align") return align(argc, argv);
+        if (command == "align") {
+            cv::setNumThreads(solver_threads());
+            return align(argc, argv);
+        }
         throw std::runtime_error("Expected place or align");
     } catch (const std::exception& error) {
         std::cerr << "obv-map-align: " << error.what() << '\n';

@@ -109,7 +109,7 @@ components:
           type: string
           contentEncoding: base64
           contentMediaType: image/x-portable-graymap
-          description: 8 位 P2/P5 PGM 的标准 Base64，每图最多 800 万像素，单边最多 8192 像素。
+          description: 8 位 P2/P5 PGM 的标准 Base64，每图最多 2400 万像素，单边最多 8192 像素。整份请求仍受 32 MiB 限制。
         yaml_text:
           type: string
           description: 地图 YAML 的 UTF-8 文本，最多 256 KiB。
@@ -182,7 +182,7 @@ components:
         moving_slam_origin_in_obv: {$ref: '#/components/schemas/InputPose'}
         config_yaml:
           type: string
-          description: 配准配置 YAML 的 UTF-8 文本，最多 256 KiB。省略时使用 interior_weighted。
+          description: 配准配置 YAML 的 UTF-8 文本，最多 256 KiB。省略时自动选择 partial_overlap 或 interior_weighted。
     InteriorQuality:
       type: object
       required: [moving_wall_match, reference_wall_match, moving_wall_coverage, reference_wall_coverage, supported_2m_tiles]
@@ -204,6 +204,11 @@ components:
         reference_wall_observed: *ratio
         observed_overlap: *ratio
         occupied_free_conflict: *ratio
+        moving_free_space_agreement:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 局部模式下，移动图采样空闲点与参考图空闲区域相符的比例。
         supported_2m_tiles: *tiles
         interior:
           anyOf:
@@ -239,14 +244,20 @@ components:
       required: [status, mode, reference_grid_pose_in_obv, moving_initial_grid_pose_in_obv, aligned_grid_pose_in_obv, correction_in_obv, candidate_grid_pose_in_obv, candidate_correction_in_obv, candidate_slam_origin_in_obv, reference_yaml_image_name_mismatch, moving_yaml_image_name_mismatch, wall_tolerance_m, interior_objective_weight, quality, landmark_quality, review_reasons, overlay_png_base64]
       properties:
         status: {enum: [accepted, needs_review, no_match]}
-        mode: {enum: [equal_walls, interior_weighted, landmarks]}
+        mode: {enum: [equal_walls, interior_weighted, landmarks, partial_overlap]}
         reference_grid_pose_in_obv: {$ref: '#/components/schemas/OutputPose'}
         moving_initial_grid_pose_in_obv: &optionalPose
           anyOf:
             - $ref: '#/components/schemas/OutputPose'
             - type: 'null'
         aligned_grid_pose_in_obv: *optionalPose
+        aligned_image_center_in_obv:
+          anyOf:
+            - $ref: '#/components/schemas/OutputPose'
+            - type: 'null'
+          description: 通过验收的移动图中心位姿。其他状态返回 null。
         candidate_grid_pose_in_obv: *optionalPose
+        candidate_image_center_in_obv: *optionalPose
         candidate_slam_origin_in_obv: *optionalPose
         correction_in_obv: &optionalCorrection
           anyOf:
@@ -257,6 +268,10 @@ components:
         moving_yaml_image_name_mismatch: {type: boolean}
         wall_tolerance_m: *positiveDistance
         interior_objective_weight: *ratio
+        matched_reference_roi:
+          anyOf:
+            - $ref: '#/components/schemas/ReferenceROI'
+            - type: 'null'
         quality:
           anyOf:
             - $ref: '#/components/schemas/WallQuality'
@@ -272,3 +287,12 @@ components:
           type: string
           contentEncoding: base64
           contentMediaType: image/png
+    ReferenceROI:
+      type: object
+      required: [column, row_from_bottom, width, height, grid_pose_in_obv]
+      properties:
+        column: {type: integer, minimum: 0}
+        row_from_bottom: {type: integer, minimum: 0}
+        width: {type: integer, minimum: 1}
+        height: {type: integer, minimum: 1}
+        grid_pose_in_obv: {$ref: '#/components/schemas/OutputPose'}

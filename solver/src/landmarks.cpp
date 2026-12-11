@@ -84,9 +84,11 @@ std::optional<Pose> fit_pose(const std::vector<Observation>& points) {
 
 const char* mode_name(AlignmentMode mode) {
     switch (mode) {
+        case AlignmentMode::automatic: return "auto";
         case AlignmentMode::equal_walls: return "equal_walls";
         case AlignmentMode::interior_weighted: return "interior_weighted";
         case AlignmentMode::landmarks: return "landmarks";
+        case AlignmentMode::partial_overlap: return "partial_overlap";
     }
     throw std::logic_error("Invalid alignment mode");
 }
@@ -101,7 +103,9 @@ AlignmentConfig load_alignment_config(const std::filesystem::path& path) {
         const auto mode = root["mode"].as<std::string>();
         if (mode == "equal_walls") config.mode = AlignmentMode::equal_walls;
         else if (mode == "landmarks") config.mode = AlignmentMode::landmarks;
-        else if (mode != "interior_weighted") throw std::runtime_error("Unknown alignment mode: " + mode);
+        else if (mode == "interior_weighted") config.mode = AlignmentMode::interior_weighted;
+        else if (mode == "partial_overlap") config.mode = AlignmentMode::partial_overlap;
+        else if (mode != "auto") throw std::runtime_error("Unknown alignment mode: " + mode);
     }
     config.wall_tolerance = scalar(root, "wall_tolerance_m", config.wall_tolerance);
     if (const auto weights = root["interior_weighted"]) {
