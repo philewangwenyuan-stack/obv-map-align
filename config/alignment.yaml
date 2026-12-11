@@ -1,0 +1,40 @@
+# 配准模式。只改这一行就能切换：
+#   equal_walls       全墙等权，用于复现旧版。
+#   interior_weighted 全墙粗搜，精配准优先使用内部结构。
+#   landmarks         只用下面标注的柱心和内墙角求解。
+mode: landmarks
+
+# 墙线模式判定两个墙点是否匹配的距离，单位为米。
+# 对应点模式使用下方独立的 acceptance 门槛。
+wall_tolerance_m: 0.10
+
+# 仅用于 interior_weighted。程序按比例归一化，例如 85:15 等价于 0.85:0.15。
+# 两值不能同时为 0。内部结构不足时，程序回退到全墙评分。
+interior_weighted:
+  interior_weight: 0.85   # 双向内墙和柱子距离评分。
+  all_walls_weight: 0.15  # 双向全墙距离评分，包含外墙。
+
+landmarks:
+  # 点类型权重。每对拟合点的有效权重为这里的值 × 该点的 weight（未填则为 1）。
+  # 验证点只计算误差，求解权重固定为 0。
+  weights:
+    column_center: 1.0      # 柱心。
+    inner_wall_corner: 1.0  # 内墙拐角。
+
+  # 验收门槛，均为米。任一超限时结果为 needs_review。
+  acceptance:
+    fit_rmse_max_m: 0.10          # 所有拟合点的均方根误差上限。
+    validation_error_max_m: 0.10  # 任一独立验证点的误差上限。
+
+  # 每项是同一个物理结构在两图的标注。id 必须唯一。
+  # role: fit 表示参与求解，validation 表示留出验证。
+  # reference_px / moving_px：两张原始 PGM 的 [列, 行]，从左上角按 0 开始。
+  # 整数表示像素中心，可填小数。至少三对有二维分布的拟合点和两对验证点才可能通过。
+  # 下面这组点只适用于 slice-z13.15.pgm（参考）和 09b87423-*.pgm（移动）。
+  pairs:
+    - {id: C1, kind: column_center, role: fit, reference_px: [97.5, 284], moving_px: [364.5, 577]}
+    - {id: C2, kind: column_center, role: validation, reference_px: [97.5, 416.5], moving_px: [495, 579.5]}
+    - {id: C3, kind: column_center, role: fit, reference_px: [97.5, 588], moving_px: [668.5, 581.5]}
+    - {id: W1, kind: inner_wall_corner, role: fit, reference_px: [269, 404], moving_px: [488, 406.5]}
+    - {id: W2, kind: inner_wall_corner, role: fit, reference_px: [230, 706], moving_px: [789, 451]}
+    - {id: W3, kind: inner_wall_corner, role: validation, reference_px: [344, 659], moving_px: [744.5, 335]}

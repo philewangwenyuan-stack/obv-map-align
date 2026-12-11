@@ -1,0 +1,274 @@
+openapi: 3.1.0
+info:
+  title: OBV Map Alignment API
+  version: 1.0.0
+  description: PGM 占据栅格的绝对放置、刚体配准和复核报告。
+servers:
+  - url: http://127.0.0.1:8765
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: 检查 HTTP 服务是否响应
+      responses:
+        '200':
+          description: HTTP 服务正常响应
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: ok}
+  /v1/place:
+    post:
+      operationId: placeMap
+      summary: 根据 SLAM 原点绝对位姿放置单张地图
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlaceRequest'}
+      responses:
+        '200':
+          description: 放置成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlaceResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '408': {$ref: '#/components/responses/RequestTimeout'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMedia'}
+        '422': {$ref: '#/components/responses/Rejected'}
+        '500': {$ref: '#/components/responses/Failed'}
+        '504': {$ref: '#/components/responses/SolverTimeout'}
+  /v1/align:
+    post:
+      operationId: alignMaps
+      summary: 将移动图配准到已知 OBV 位姿的参考图
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AlignRequest'}
+      responses:
+        '200':
+          description: 求解完成。读 status 区分 accepted、needs_review、no_match。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlignResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '408': {$ref: '#/components/responses/RequestTimeout'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMedia'}
+        '422': {$ref: '#/components/responses/Rejected'}
+        '500': {$ref: '#/components/responses/Failed'}
+        '504': {$ref: '#/components/responses/SolverTimeout'}
+components:
+  responses:
+    BadRequest:
+      description: 请求格式、位姿、文件名、Base64 或 PGM 头无效
+      content: &error
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    RequestTimeout:
+      description: 读取请求体空闲超时
+      content: *error
+    TooLarge:
+      description: 请求体、YAML 文本或 PGM 尺寸超过限制
+      content: *error
+    UnsupportedMedia:
+      description: Content-Type 必须为 application/json
+      content: *error
+    Rejected:
+      description: 求解器拒绝输入，例如地图 YAML、配准配置或 PGM 数据无效
+      content: *error
+    Failed:
+      description: 服务或求解器运行异常
+      content: *error
+    SolverTimeout:
+      description: 求解器超过 120 秒
+      content: *error
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+    MapUpload:
+      type: object
+      required: [pgm_name, pgm_base64, yaml_text]
+      properties:
+        pgm_name:
+          type: string
+          minLength: 5
+          maxLength: 160
+          description: 原始 PGM 文件名，不带目录。
+          examples: [map.pgm]
+        pgm_base64:
+          type: string
+          contentEncoding: base64
+          contentMediaType: image/x-portable-graymap
+          description: 8 位 P2/P5 PGM 的标准 Base64，每图最多 800 万像素，单边最多 8192 像素。
+        yaml_text:
+          type: string
+          description: 地图 YAML 的 UTF-8 文本，最多 256 KiB。
+    InputPose:
+      type: object
+      required: [x_m, y_m, yaw_rad]
+      properties:
+        x_m: &inputNumber {type: number, minimum: -1000000000, maximum: 1000000000}
+        y_m: *inputNumber
+        yaw_rad:
+          type: number
+          minimum: -1000000000
+          maximum: 1000000000
+          description: 从 OBV X 轴转到对象 X 轴的角度，弧度，逆时针为正。
+    OutputPose:
+      type: object
+      required: [x_m, y_m, yaw_rad, yaw_deg]
+      properties:
+        x_m: {type: number}
+        y_m: {type: number}
+        yaw_rad: {type: number}
+        yaw_deg: {type: number}
+    Correction:
+      type: object
+      required: [dx_m, dy_m, dyaw_rad, dyaw_deg]
+      properties:
+        dx_m: {type: number, description: 沿 OBV X 轴的左下角位置差。}
+        dy_m: {type: number, description: 沿 OBV Y 轴的左下角位置差。}
+        dyaw_rad: {type: number, description: 绕移动栅格左下角的逆时针角度差，弧度。}
+        dyaw_deg: {type: number}
+    Point:
+      type: array
+      items: {type: number}
+      minItems: 2
+      maxItems: 2
+    PlaceRequest:
+      type: object
+      required: [map, slam_origin_in_obv]
+      properties:
+        map: {$ref: '#/components/schemas/MapUpload'}
+        slam_origin_in_obv: {$ref: '#/components/schemas/InputPose'}
+    PlaceResult:
+      type: object
+      required: [status, grid_pose_in_obv, slam_origin_in_obv, yaml_image_name_mismatch, corners_in_obv_m]
+      properties:
+        status: {const: placed}
+        grid_pose_in_obv: {$ref: '#/components/schemas/OutputPose'}
+        slam_origin_in_obv: {$ref: '#/components/schemas/OutputPose'}
+        yaml_image_name_mismatch: {type: boolean}
+        corners_in_obv_m:
+          type: array
+          items: {$ref: '#/components/schemas/Point'}
+          minItems: 4
+          maxItems: 4
+          description: 从栅格自身的左下角开始，依次为左下、右下、右上、左上，坐标在 OBV 中。
+    AlignRequest:
+      type: object
+      required: [reference, moving]
+      oneOf:
+        - required: [reference_grid_pose_in_obv]
+        - required: [reference_slam_origin_in_obv]
+      not:
+        required: [moving_grid_pose_in_obv, moving_slam_origin_in_obv]
+      properties:
+        reference: {$ref: '#/components/schemas/MapUpload'}
+        moving: {$ref: '#/components/schemas/MapUpload'}
+        reference_grid_pose_in_obv: {$ref: '#/components/schemas/InputPose'}
+        reference_slam_origin_in_obv: {$ref: '#/components/schemas/InputPose'}
+        moving_grid_pose_in_obv: {$ref: '#/components/schemas/InputPose'}
+        moving_slam_origin_in_obv: {$ref: '#/components/schemas/InputPose'}
+        config_yaml:
+          type: string
+          description: 配准配置 YAML 的 UTF-8 文本，最多 256 KiB。省略时使用 interior_weighted。
+    InteriorQuality:
+      type: object
+      required: [moving_wall_match, reference_wall_match, moving_wall_coverage, reference_wall_coverage, supported_2m_tiles]
+      properties:
+        moving_wall_match: &ratio {type: number, minimum: 0, maximum: 1}
+        reference_wall_match: *ratio
+        moving_wall_coverage: *ratio
+        reference_wall_coverage: *ratio
+        supported_2m_tiles: &tiles {type: integer, minimum: 0}
+    WallQuality:
+      type: object
+      required: [score, runner_up_score, moving_wall_match, reference_wall_match, moving_wall_observed, reference_wall_observed, observed_overlap, occupied_free_conflict, supported_2m_tiles, interior]
+      properties:
+        score: {type: number}
+        runner_up_score: {type: [number, 'null']}
+        moving_wall_match: *ratio
+        reference_wall_match: *ratio
+        moving_wall_observed: *ratio
+        reference_wall_observed: *ratio
+        observed_overlap: *ratio
+        occupied_free_conflict: *ratio
+        supported_2m_tiles: *tiles
+        interior:
+          anyOf:
+            - $ref: '#/components/schemas/InteriorQuality'
+            - type: 'null'
+    PointResidual:
+      type: object
+      required: [id, kind, role, fit_weight, reference_grid_m, aligned_grid_m, dx_m, dy_m, error_m]
+      properties:
+        id: {type: string}
+        kind: {enum: [column_center, inner_wall_corner]}
+        role: {enum: [fit, validation]}
+        fit_weight: {type: number, minimum: 0}
+        reference_grid_m: {$ref: '#/components/schemas/Point'}
+        aligned_grid_m: {$ref: '#/components/schemas/Point'}
+        dx_m: {type: number}
+        dy_m: {type: number}
+        error_m: {type: number, minimum: 0}
+    LandmarkQuality:
+      type: object
+      required: [fit_rmse_limit_m, validation_error_limit_m, fit_rmse_m, validation_rmse_m, validation_max_m, pairs]
+      properties:
+        fit_rmse_limit_m: &positiveDistance {type: number, exclusiveMinimum: 0}
+        validation_error_limit_m: *positiveDistance
+        fit_rmse_m: &nullableDistance {type: [number, 'null'], minimum: 0}
+        validation_rmse_m: *nullableDistance
+        validation_max_m: *nullableDistance
+        pairs:
+          type: array
+          items: {$ref: '#/components/schemas/PointResidual'}
+    AlignResult:
+      type: object
+      required: [status, mode, reference_grid_pose_in_obv, moving_initial_grid_pose_in_obv, aligned_grid_pose_in_obv, correction_in_obv, candidate_grid_pose_in_obv, candidate_correction_in_obv, candidate_slam_origin_in_obv, reference_yaml_image_name_mismatch, moving_yaml_image_name_mismatch, wall_tolerance_m, interior_objective_weight, quality, landmark_quality, review_reasons, overlay_png_base64]
+      properties:
+        status: {enum: [accepted, needs_review, no_match]}
+        mode: {enum: [equal_walls, interior_weighted, landmarks]}
+        reference_grid_pose_in_obv: {$ref: '#/components/schemas/OutputPose'}
+        moving_initial_grid_pose_in_obv: &optionalPose
+          anyOf:
+            - $ref: '#/components/schemas/OutputPose'
+            - type: 'null'
+        aligned_grid_pose_in_obv: *optionalPose
+        candidate_grid_pose_in_obv: *optionalPose
+        candidate_slam_origin_in_obv: *optionalPose
+        correction_in_obv: &optionalCorrection
+          anyOf:
+            - $ref: '#/components/schemas/Correction'
+            - type: 'null'
+        candidate_correction_in_obv: *optionalCorrection
+        reference_yaml_image_name_mismatch: {type: boolean}
+        moving_yaml_image_name_mismatch: {type: boolean}
+        wall_tolerance_m: *positiveDistance
+        interior_objective_weight: *ratio
+        quality:
+          anyOf:
+            - $ref: '#/components/schemas/WallQuality'
+            - type: 'null'
+        landmark_quality:
+          anyOf:
+            - $ref: '#/components/schemas/LandmarkQuality'
+            - type: 'null'
+        review_reasons:
+          type: array
+          items: {type: string}
+        overlay_png_base64:
+          type: string
+          contentEncoding: base64
+          contentMediaType: image/png

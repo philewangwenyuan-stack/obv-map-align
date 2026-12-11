@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!CMakeLists.txt
+!solver/
+!solver/src/
+!solver/src/*.cpp
+!solver/src/*.hpp
+!http/
+!http/Cargo.toml
+!http/Cargo.lock
+!http/src/
+!http/src/*.rs
