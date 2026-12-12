@@ -1,0 +1,65 @@
+apisix:
+  node_listen: 9080
+  enable_admin: true
+  enable_control: false
+  enable_ipv6: false
+  ssl:
+    enable: false
+deployment:
+  role: traditional
+  role_traditional:
+    config_provider: etcd
+  admin:
+    admin_listen:
+      ip: 127.0.0.1
+      port: 9180
+    allow_admin: [127.0.0.1/32]
+    admin_key:
+      - name: platform
+        key: "${{OBV_ADMIN_KEY}}"
+        role: admin
+  etcd:
+    host: ["http://etcd:2379"]
+    prefix: /obv/apisix
+nginx_config:
+  main_configuration_snippet: |
+    env OBV_JWT_SUBJECT;
+    env OBV_JWT_PERMISSION;
+  worker_processes: 2
+  error_log_level: crit
+  http:
+    client_max_body_size: 32m
+    client_body_timeout: 30s
+    access_log_format_escape: json
+    access_log_format: >-
+      {"time":"$time_iso8601","id":"$request_id","ip":"$remote_addr","client":"$audit_user","method":"$request_method","route":"$audit_route","status":$status,"seconds":$request_time,"bytes":$request_length,"cache":"$upstream_http_x_obv_reference_cache","result":"$upstream_http_x_obv_result"}
+  http_configuration_snippet: |
+    map $request_uri $audit_route {
+        ~^([^?]+) $1;
+        default "";
+    }
+    map $status $retry_after {
+        429 1;
+        default "";
+    }
+    map $status $audit_user {
+        401 "";
+        404 "";
+        default $http_x_consumer_username;
+    }
+    map $request_method $job_ip {
+        POST $binary_remote_addr;
+        default "";
+    }
+    limit_req_zone $job_ip zone=addresses:1m rate=10r/s;
+  http_server_configuration_snippet: |
+    add_header Retry-After $retry_after always;
+    add_header X-Request-ID $request_id always;
+    limit_req zone=addresses burst=20 nodelay;
+    limit_req_status 429;
+    if ($args != "") { return 400; }
+plugin_attr:
+  prometheus:
+    export_addr:
+      ip: 0.0.0.0
+      port: 9091

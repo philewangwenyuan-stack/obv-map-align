@@ -600,9 +600,13 @@ Match align_maps(const Grid& reference, const Grid& moving, std::optional<Pose> 
 }
 
 Match align_partial(const Grid& reference, const Grid& moving, std::optional<Pose> initial,
-                    double tolerance) {
-    const cv::Mat fixed_mask = reference.cells == occupied, moving_mask = moving.cells == occupied;
-    const auto fixed_walls = mask_points(fixed_mask, reference.resolution);
+                    double tolerance, ReferenceFields* cached) {
+    ReferenceFields temporary;
+    auto& fields = cached ? *cached : temporary;
+    const cv::Mat moving_mask = moving.cells == occupied;
+    if (fields.walls.empty())
+        fields.walls = mask_points(reference.cells == occupied, reference.resolution);
+    const auto& fixed_walls = fields.walls;
     const auto moving_walls = mask_points(moving_mask, moving.resolution);
     const auto moving_free = mask_points(moving.cells == free, moving.resolution);
     Match result;
@@ -611,7 +615,7 @@ Match align_partial(const Grid& reference, const Grid& moving, std::optional<Pos
         result.reasons.push_back("insufficient_wall_pixels");
         return result;
     }
-    if (moving_free.size() < 20 || cv::countNonZero(reference.cells == free) < 20) {
+    if (moving_free.size() < 20 || (fields.free_space.empty() && cv::countNonZero(reference.cells == free) < 20)) {
         result.status = "no_match";
         result.reasons.push_back("insufficient_free_space");
         return result;
@@ -620,10 +624,16 @@ Match align_partial(const Grid& reference, const Grid& moving, std::optional<Pos
     const auto centre = centroid(moving_walls);
     auto candidates = coarse_search(reference, fixed_walls, moving_walls, tolerance, moving_free);
     if (initial) candidates.push_back({*initial, 0});
-    const auto fixed_distance = distance_field(fixed_mask, reference.resolution);
-    const cv::Mat free_mask = reference.cells == free;
-    cv::Mat free_field;
-    free_mask.convertTo(free_field, CV_32F, 1.0 / 255);
+    if (fields.distance.empty())
+        fields.distance = distance_field(reference.cells == occupied, reference.resolution);
+    if (fields.free_space.empty()) {
+        const cv::Mat free_mask = reference.cells == free;
+        cv::Mat normalized;
+        free_mask.convertTo(normalized, CV_32F, 1.0 / 255);
+        fields.free_space = std::move(normalized);
+    }
+    const auto& fixed_distance = fields.distance;
+    const auto& free_field = fields.free_space;
     const auto free_score = [&](Pose pose) {
         const Rotation rotate(pose.yaw);
         const auto stride = std::max<std::size_t>(1, (moving_free.size() + 3999) / 4000);

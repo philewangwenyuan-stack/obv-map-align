@@ -1,2 +1,10 @@
-/build/
-/.planning/
+# Local credentials. Only the setup instructions belong in Git.
+/secrets/*
+!/secrets/README.md
+SecurityKey
+SecurityKey.*
+digital-jwt-key
+digital-jwt-key.*
+/.env
+__pycache__/
+*.pyc

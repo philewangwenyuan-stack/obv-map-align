@@ -1,13 +1,20 @@
 openapi: 3.1.0
 info:
   title: OBV Map Alignment API
-  version: 1.0.0
+  version: 2.0.0
   description: PGM 占据栅格的绝对放置、刚体配准和复核报告。
 servers:
+  - url: http://127.0.0.1:8765/api/map-align
+    description: 平台路径
   - url: http://127.0.0.1:8765
+    description: 原有兼容路径
+security:
+  - ApiKey: []
+  - DigitalBearer: []
 paths:
   /health:
     get:
+      security: []
       operationId: health
       summary: 检查 HTTP 服务是否响应
       responses:
@@ -35,6 +42,9 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PlaceResult'}
+        '401': {description: 凭证缺失、无效、过期或同时提供了两种凭证}
+        '403': {description: 未授权使用该算法}
+        '429': {description: 网关限流或并发已满}
         '400': {$ref: '#/components/responses/BadRequest'}
         '408': {$ref: '#/components/responses/RequestTimeout'}
         '413': {$ref: '#/components/responses/TooLarge'}
@@ -57,6 +67,47 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AlignResult'}
+        '401': {description: 凭证缺失、无效、过期或同时提供了两种凭证}
+        '403': {description: 未授权使用该算法}
+        '429': {description: 网关限流或并发已满}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '408': {$ref: '#/components/responses/RequestTimeout'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMedia'}
+        '422': {$ref: '#/components/responses/Rejected'}
+        '500': {$ref: '#/components/responses/Failed'}
+        '504': {$ref: '#/components/responses/SolverTimeout'}
+  /v2/align:
+    post:
+      operationId: alignFiles
+      summary: 上传原始 PGM 和 YAML 并进行配准
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reference_pgm, reference_yaml, moving_pgm, moving_yaml, options]
+              properties:
+                reference_pgm: {type: string, format: binary}
+                reference_yaml: {type: string, format: binary}
+                moving_pgm: {type: string, format: binary}
+                moving_yaml: {type: string, format: binary}
+                config_yaml: {type: string, format: binary}
+                options:
+                  type: string
+                  description: JSON 位姿对象。参考图必填一种位姿，移动图位姿可选。
+                  example: '{"reference_grid_pose_in_obv":{"x_m":3.282978,"y_m":-184.051813,"yaw_rad":0}}'
+      responses:
+        '200':
+          description: 求解完成。读 status 区分 accepted、needs_review、no_match。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlignResult'}
+        '401': {description: 凭证缺失、无效、过期或同时提供了两种凭证}
+        '403': {description: 未授权使用该算法}
+        '429': {description: 网关限流或并发已满}
         '400': {$ref: '#/components/responses/BadRequest'}
         '408': {$ref: '#/components/responses/RequestTimeout'}
         '413': {$ref: '#/components/responses/TooLarge'}
@@ -65,6 +116,16 @@ paths:
         '500': {$ref: '#/components/responses/Failed'}
         '504': {$ref: '#/components/responses/SolverTimeout'}
 components:
+  securitySchemes:
+    DigitalBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 启用 compose.jwt.yaml 时可使用数字平台 HS256 Access Token，和 API Key 二选一。
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
   responses:
     BadRequest:
       description: 请求格式、位姿、文件名、Base64 或 PGM 头无效
@@ -78,7 +139,7 @@ components:
       description: 请求体、YAML 文本或 PGM 尺寸超过限制
       content: *error
     UnsupportedMedia:
-      description: Content-Type 必须为 application/json
+      description: 请求 Content-Type 与接口版本不匹配
       content: *error
     Rejected:
       description: 求解器拒绝输入，例如地图 YAML、配准配置或 PGM 数据无效

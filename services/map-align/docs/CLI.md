@@ -1,6 +1,6 @@
 # 命令行使用说明
 
-以下命令从项目根目录运行。编译步骤见 [项目说明](../README.md#本地构建)。
+以下命令从服务目录 services/map-align运行。编译步骤见 [项目说明](../README.md#本地构建)。
 
 设置环境变量 `OBV_SOLVER_THREADS` 可控制 `align` 的运行期并行线程，范围 1–64。本地未设置时取 OpenCV 报告的可用 CPU 数，上限 8。设为 1 可复现串行粗搜，Compose 默认设置为 8。
 
@@ -61,10 +61,10 @@
 在 PowerShell 中运行。以切片图左下角为 OBV 零点，移动图初始左下角也放在 OBV 零点，两张图初始轴向都与 OBV 一致。如果 OBV 里已有移动图的摆放位姿，将 `--moving-grid-obv` 的三个值替换为实测值。复跑文件名带 `.rerun`，便于保留本次验收结果。
 
 ```powershell
-$bin = '/mnt/e/CODE/view/obv-map-align/build/obv-map-align'
+$bin = '/mnt/e/CODE/view/obv-algorithm-platform/services/map-align/build/obv-map-align'
 $out = '/mnt/e/CODE/view/outputs/obv-map-align'
 $downloads = '/mnt/c/Users/phil/Downloads'
-$config = '/mnt/e/CODE/view/obv-map-align/config/alignment.yaml'
+$config = '/mnt/e/CODE/view/obv-algorithm-platform/services/map-align/config/alignment.yaml'
 wsl -d Ubuntu-20.04 --exec $bin align `
   --reference-pgm "$out/inputs/slice-z13.15.pgm" --reference-yaml "$out/inputs/slice-z13.15.yaml" `
   --moving-pgm "$downloads/09b87423-c1f6-c9bf-1542-3a2541845ca8.pgm" `

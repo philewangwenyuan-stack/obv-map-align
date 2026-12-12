@@ -5,10 +5,11 @@ edition = "2021"
 rust-version = "1.88"
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "multipart"] }
 base64 = "0.22"
 clap = { version = "4.5", features = ["derive"] }
 http-body-util = "0.1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "net", "process", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+sha2 = "0.10"

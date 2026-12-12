@@ -1,0 +1,19 @@
+{
+  "name": "map-align",
+  "target": "map-align:8765",
+  "paths": [
+    "/v1/place",
+    "/v1/align",
+    "/v2/align"
+  ],
+  "legacy": true,
+  "health": "/health",
+  "clients": [
+    "*"
+  ],
+  "rate": 2,
+  "burst": 4,
+  "concurrency": 16,
+  "timeout": 135,
+  "digital_jwt": true
+}

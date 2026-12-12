@@ -1,33 +1,37 @@
-# OBV 地图服务 HTTP API v1
+# OBV 地图服务 HTTP API
 
-机器可读定义见 [OpenAPI 3.1](openapi.yaml)。可将该文件导入 Swagger Editor 或接口客户端。服务默认地址为 `http://127.0.0.1:8765`。请求和响应采用 JSON，接口与调用端语言无关。
+机器可读定义见 [OpenAPI 3.1](openapi.yaml)。可将该文件导入 Swagger Editor 或接口客户端。服务默认地址为 `http://127.0.0.1:8765`。v1 接收 JSON，v2 接收 multipart/form-data。结果均为 JSON。
 
-## Docker 部署
+## APISIX 网关和鉴权
 
-在项目根目录（包含 Dockerfile 和 compose.yaml 的目录）运行。镜像分别构建 Rust HTTP 服务和 C++20 求解器，运行镜像包含这两个程序及动态库。宿主只需 Docker 和 Compose。
+[平台部署与新旧路径](../../../README.md) · [限流、密钥轮换和审计](../../../docs/operations.md)
+
+平台地址为 `http://127.0.0.1:8765/api/map-align`，兼容地址为 `http://127.0.0.1:8765`。下文的 /v1/place、/v1/align、/v2/align 和 /health 均可相对以上两个地址调用。POST 请求默认携带 X-API-Key，启用 [数字平台 JWT](../../../docs/digital-jwt.md) 后也可单独发送 Authorization Bearer Token，健康检查免认证。使用请求头传密钥。调用 Postman 时填写 Header，勿在 URL 中追加参数。通过响应头 X-Request-ID 关联访问审计。
+
+网关鉴权失败返回 401，调用方无算法权限返回 403，超出并发或速率限制返回 429。网关错误体可能包含 message 或 error_msg，服务错误体使用 error。业务成功响应及位姿单位与原接口一致。
+
+- `OBV_WORKERS` 默认 1，范围 1–16。按需启动常驻进程，空闲时复用。每个进程使用 `OBV_SOLVER_THREADS` 个求解线程（默认 8，范围 1–64）。任务求解超时 120 秒，故障进程由后续请求替换。根据 CPU、内存和临时文件空间配置并发数。
+- `OBV_REFERENCE_CACHE=true` 时，每个 Worker 缓存最近一张参考栅格，局部匹配还复用墙点、距离场和空闲区。按 PGM 文件名、PGM 和 YAML 原始内容的 SHA-256 识别，各次请求的位姿和算法配置单独应用。两个版本都需发送完整地图。响应头 `X-OBV-Reference-Cache` 为 hit、miss 或 off。切换地图、重启或设置 false 可清空或关闭缓存。多 Worker 时同图首次分配到不同进程会分别加载。
+
+## 二进制上传
+
+Postman 选择 POST /v2/align，使用 X-API-Key 或已启用的 Bearer Token，Body 选择 form-data。前四项选 File，options 选 Text 并粘贴下例 JSON，config_yaml 为可选文件或文本。让 Postman 自动生成 Content-Type 和 boundary。
 
 ```sh
-docker compose up -d --build
-curl --fail http://127.0.0.1:8765/health
-docker compose logs -f obv-map-align
+curl --fail-with-body -H "X-API-Key: $OBV_API_KEY" \
+  -F 'reference_pgm=@reference.pgm' -F 'reference_yaml=@reference.yaml' \
+  -F 'moving_pgm=@moving.pgm' -F 'moving_yaml=@moving.yaml' \
+  -F 'options={"reference_grid_pose_in_obv":{"x_m":3.282978,"y_m":-184.051813,"yaw_rad":0}}' \
+  http://127.0.0.1:8765/api/map-align/v2/align -o align-result.json
 ```
 
-也可直接运行 Docker：
-
-```sh
-docker build -t obv-map-align:local .
-docker run --rm --init -p 127.0.0.1:8765:8765 obv-map-align:local
-```
-
-Compose 使用环境变量 `OBV_PORT` 设置宿主端口，容器端口固定为 8765。服务以非 root 用户运行，地图和配准配置随请求上传，处理完清理临时文件。容器内监听所有 IPv4 地址，示例在宿主机只向回环地址发布。该 HTTP 服务没有认证、TLS 或浏览器跨域授权。需要从其他主机访问时，可在受控网络通过反向代理提供认证和 TLS。
-
-`OBV_SOLVER_THREADS` 控制单次配准的 OpenCV 运行期线程数，Compose 默认 8，可设为 1–64。用 `OBV_SOLVER_THREADS=4 docker compose up -d` 可将容器设为 4 线程。粗配准的 180 个角度并行执行，每个工作任务使用独立的相关矩阵，按角度顺序合并候选。实际并行度还取决于 OpenCV 后端与容器 CPU 配额。一个实例仍一次只运行一个配准任务。
+options 支持与 v1 相同的四种参考图和移动图位姿字段。参考图必填一种，移动图可省略。文件名使用 PGM 基名。每个字段仅传一次，文本部分使用 UTF-8，每项最多 256 KiB。上传总计最多 32 MiB，v2 读取请求体限时 30 秒。结果、复核原因和 PNG 格式与 v1 相同。
 
 ## 公共协议
 
-- 使用 `Content-Type: application/json` 和 UTF-8，POST 需要且只接受一个 `Content-Length`，不接受分块传输。
+- v1 使用 `Content-Type: application/json` 和 UTF-8，POST 需要且只接受一个 `Content-Length`，不接受分块传输。
 - 单请求最多 **32 MiB**（含 Base64 开销），单段 YAML 文本最多 **256 KiB**。PGM 支持 **8 位 P2/P5**，单图最多 **2400 万像素**，单边最多 **8192 像素**。
-- 服务一次执行一项放置或配准请求，健康检查可独立响应。读取请求体的连接空闲超时为 **30 秒**，单次求解超时 **120 秒**。客户端或反向代理的超时应覆盖排队及处理时间。
+- 每个 Worker 一次执行一项放置或配准请求，健康检查可独立响应。v1 读取请求体的连接空闲超时为 **30 秒**，单次求解超时 **120 秒**。客户端或反向代理的超时应覆盖排队及处理时间。
 - 所有位置单位为米。角度输入使用弧度，逆时针为正，输出额外提供角度制字段。像素坐标从原始 PGM 左上角开始，格式为零基 `[列, 行]`。栅格米坐标从左下角开始，X 向右、Y 向上。
 
 ### 输入对象
@@ -138,15 +142,18 @@ HTTP 200 响应字段：
 
 ## HTTP 错误
 
-已知路由的错误响应为 `{"error":"说明"}`。建议调用方根据 HTTP 状态判断接口是否完成，根据 JSON `status` 判断计算结果能否应用。
+求解服务的错误响应为 `{"error":"说明"}`。建议调用方根据 HTTP 状态判断接口是否完成，根据 JSON `status` 判断计算结果能否应用。
 
 | HTTP | 含义 |
 |---:|---|
 | 400 | JSON、必填字段、位姿、文件名、Base64 或 PGM 头不合法。 |
+| 401 | 网关密钥缺失或无效。 |
+| 429 | 网关限流或并发已满。 |
+| 403 | 调用方没有当前算法权限。 |
 | 404 | 未知 GET/POST 路由。 |
 | 408 | 读取请求体空闲超时。 |
 | 413 | 请求体、地图尺寸或 YAML 超过限制。 |
-| 415 | 未使用 `application/json`。 |
+| 415 | 请求类型与接口版本不匹配。 |
 | 422 | C++ 工具拒绝输入，如地图 YAML、配准 YAML 或 PGM 内容无效。 |
 | 500 | HTTP 服务或 C++ 求解器异常。 |
 | 504 | C++ 求解超过 120 秒。 |
@@ -156,9 +163,9 @@ HTTP 200 响应字段：
 使用编好 Base64 的 JSON 文件可直接调用：
 
 ```sh
-curl --fail-with-body -H 'Content-Type: application/json' \
+curl --fail-with-body -H "X-API-Key: $OBV_API_KEY" -H 'Content-Type: application/json' \
   --data-binary @place-request.json http://127.0.0.1:8765/v1/place
-curl --fail-with-body -H 'Content-Type: application/json' \
+curl --fail-with-body -H "X-API-Key: $OBV_API_KEY" -H 'Content-Type: application/json' \
   --data-binary @align-request.json http://127.0.0.1:8765/v1/align -o align-result.json
 jq -r '.overlay_png_base64' align-result.json | base64 -d > overlay.png
 ```
@@ -186,11 +193,11 @@ $request = @{
   moving = Read-ObvMap "$download/09b87423-c1f6-c9bf-1542-3a2541845ca8.pgm" "$download/b6c89405-44da-a010-7cb2-3a2541845da2.yaml"
   reference_grid_pose_in_obv = $origin
   moving_grid_pose_in_obv = $origin
-  config_yaml = [IO.File]::ReadAllText("$root/obv-map-align/config/alignment.yaml")
+  config_yaml = [IO.File]::ReadAllText("$root/obv-algorithm-platform/services/map-align/config/alignment.yaml")
 }
 $body = [Text.Encoding]::UTF8.GetBytes(($request | ConvertTo-Json -Depth 8 -Compress))
 $result = Invoke-RestMethod 'http://127.0.0.1:8765/v1/align' -Method Post `
-  -ContentType 'application/json' -Body $body -TimeoutSec 130
+  -Headers @{'X-API-Key' = $env:OBV_API_KEY} -ContentType 'application/json' -Body $body -TimeoutSec 130
 $result.status
 $result.candidate_grid_pose_in_obv
 [IO.File]::WriteAllBytes("$out/overlay.api.png", [Convert]::FromBase64String($result.overlay_png_base64))

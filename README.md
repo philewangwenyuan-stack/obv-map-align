@@ -1,52 +1,57 @@
-# OBV 栅格地图配准
+# OBV 多算法平台
 
-将 ROS 三值占据栅格的 PGM/YAML 放置到 OBV 坐标系，或将移动图配准到参考图。C++20 求解器提供命令行入口，Rust HTTP 服务提供同一套放置、配准和复核结果。
+Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端限流计数。首个服务为 Rust HTTP + C++20 地图配准。服务独立构建，通过内部网络接入网关。
 
-## 目录
+## 快速启动
 
-```text
-obv-map-align/
-├── solver/src/         C++20 求解器与命令行入口
-├── http/               Rust HTTP 服务、Cargo.toml 和 Cargo.lock
-├── config/             带注释的配准示例配置
-├── docs/               命令行说明、HTTP API 和 OpenAPI 定义
-├── CMakeLists.txt      C++ 构建入口
-├── Dockerfile          C++ 和 Rust 的多阶段镜像构建
-└── compose.yaml       容器启动入口
-```
-
-本地构建产物写入 `build/` 和 `http/target/`。本机已有的地图、叠加图和性能结果在工作区的 `outputs/obv-map-align/`，位于源码目录之外。
-
-## Docker 启动
-
-从项目根目录运行：
+在 Linux 或 WSL 的平台根目录运行，使用 Docker Compose v2。已有旧版 `secrets/api-keys` 时直接复用该文件。默认宿主端口为 127.0.0.1:8765，切换前先释放旧端口，或用 `OBV_PORT=18765` 做并行验收。
 
 ```sh
+mkdir -p secrets
+if [ ! -f secrets/api-keys ]; then
+  (umask 077; printf 'obv-backend %s\n' "$(openssl rand -hex 32)" > secrets/api-keys)
+fi
+export OBV_API_KEY="$(awk 'NR==1 {print $2}' secrets/api-keys)"
 docker compose up -d --build
-curl --fail http://127.0.0.1:8765/health
+docker compose logs sync
+curl --fail --retry 15 --retry-all-errors --retry-delay 2 http://127.0.0.1:8765/health
 ```
 
-服务提供 `GET /health`、`POST /v1/place` 和 `POST /v1/align`。默认从宿主机的 `127.0.0.1:8765` 访问。
+`init` 和 `sync` 是一次性任务，正常退出码为 0。先确认 sync 输出 Configured，再接入流量。默认本机 HTTP，远程访问应由受控入口终止 TLS。管理 API 仅监听网关容器内的 127.0.0.1:9180。配置项见 [.env.example](.env.example)。
 
-## 本地构建
+## 数字平台统一登录
 
-C++ 需要 CMake、支持 C++20 的编译器、OpenCV 4（`core`、`imgproc`、`imgcodecs`）和 yaml-cpp。HTTP 服务需要 Rust 1.88 或更高版本。以下命令适用于 Linux 或 WSL，在项目根目录运行：
+通过 [JWT 部署与 Postman 调用](docs/digital-jwt.md) 启用 HS256 Bearer Token。默认部署使用 API Key。
+
+## 调用地图配准
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-cargo build --release --locked --manifest-path http/Cargo.toml
+curl --fail-with-body -H "X-API-Key: $OBV_API_KEY" \
+  -F 'reference_pgm=@reference.pgm' -F 'reference_yaml=@reference.yaml' \
+  -F 'moving_pgm=@moving.pgm' -F 'moving_yaml=@moving.yaml' \
+  -F 'options={"reference_grid_pose_in_obv":{"x_m":3.282978,"y_m":-184.051813,"yaw_rad":0}}' \
+  http://127.0.0.1:8765/api/map-align/v2/align -o result.json
 ```
 
-依赖安装在自定义目录时，用 `OpenCV_DIR` 和 `CMAKE_PREFIX_PATH` 指定位置。只使用 C++ 命令行时，执行前两条即可。启动本地 HTTP 服务：
+| 请求 | 平台路径 | 兼容路径 |
+|---|---|---|
+| GET 健康检查 | /api/map-align/health | /health |
+| POST 放置 | /api/map-align/v1/place | /v1/place |
+| POST JSON 配准 | /api/map-align/v1/align | /v1/align |
+| POST 文件配准 | /api/map-align/v2/align | /v2/align |
+
+仅 `accepted` 可以直接应用。对 `needs_review` 查看候选位姿和原因，`no_match` 无可用匹配。完整说明见 [API](services/map-align/docs/API.md)、[OpenAPI](services/map-align/docs/openapi.yaml) 和 [服务构建及 CLI](services/map-align/README.md)。
+
+## 平台目录
+
+- [gateway/apisix](gateway/apisix) 包含 APISIX 配置、服务注册清单和 Admin API 同步工具。
+- [services/map-align](services/map-align) 包含地图算法、接口、配置和独立 Dockerfile。
+- [infrastructure](infrastructure) 包含可选 Prometheus 与 Grafana 数据源配置。
+- [compose.yaml](compose.yaml) 编排网关、控制网络、算法网络和监控网络。
+- [tests/verify_routes.py](tests/verify_routes.py) 用现有 v1 请求文件对比四条配准路径的完整 JSON 和叠加图。
 
 ```sh
-./http/target/release/obv-http --binary ./build/obv-map-align --port 8765
+python3 tests/verify_routes.py align-request.original-pgm.json
 ```
 
-## 使用说明
-
-- [命令行用法、配准模式和附件复跑](docs/CLI.md)
-- [HTTP API、Docker 部署和 PowerShell 示例](docs/API.md)
-- [OpenAPI 3.1 接口定义](docs/openapi.yaml)
-- [配准示例配置](config/alignment.yaml)
+密钥轮换、监控、服务扩展及部署边界详见 [平台运维](docs/operations.md)。

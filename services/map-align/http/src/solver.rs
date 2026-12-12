@@ -1,7 +1,9 @@
-use crate::ApiError;
+use crate::{ApiError, Upload};
 use axum::http::StatusCode;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::sync::Mutex;
 use std::{
     ffi::OsString,
     fs,
@@ -10,6 +12,8 @@ use std::{
     time::Duration,
 };
 use tempfile::TempDir;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::{process::Command, task::spawn_blocking, time::timeout};
 
 const MAX_YAML_BYTES: usize = 256 * 1024;
@@ -75,7 +79,11 @@ fn pgm_bytes(value: Option<&Value>) -> Result<Vec<u8>, ApiError> {
     let data = STANDARD
         .decode(encoded)
         .map_err(|_| ApiError::bad("Invalid pgm_base64"))?;
-    let mut header = data.as_slice();
+    Ok(data)
+}
+
+fn validate_pgm(data: &[u8]) -> Result<(), ApiError> {
+    let mut header = data;
     let magic = pgm_token(&mut header);
     let mut number = || {
         let token = pgm_token(&mut header);
@@ -94,10 +102,15 @@ fn pgm_bytes(value: Option<&Value>) -> Result<Vec<u8>, ApiError> {
             "PGM dimensions exceed the map limit",
         ));
     }
-    Ok(data)
+    Ok(())
 }
 
-fn map_files(value: Option<&Value>, dir: &Path) -> Result<(PathBuf, PathBuf), ApiError> {
+fn map_files(
+    value: Option<&Value>,
+    dir: &Path,
+    binary: Option<Vec<u8>>,
+    hash: Option<&mut Sha256>,
+) -> Result<(PathBuf, PathBuf), ApiError> {
     let map = object(value, "map")?;
     let name = map
         .get("pgm_name")
@@ -112,8 +125,18 @@ fn map_files(value: Option<&Value>, dir: &Path) -> Result<(PathBuf, PathBuf), Ap
                     .any(|c| c <= '\u{1f}' || r#"<>:"/\|?*"#.contains(c))
         })
         .ok_or_else(|| ApiError::bad("pgm_name must be a PGM basename without path separators"))?;
-    let pgm = pgm_bytes(map.get("pgm_base64"))?;
+    let pgm = match binary {
+        Some(data) => data,
+        None => pgm_bytes(map.get("pgm_base64"))?,
+    };
+    validate_pgm(&pgm)?;
     let metadata = yaml(map.get("yaml_text"), "yaml_text")?;
+    if let Some(hash) = hash {
+        for part in [name.as_bytes(), metadata.as_bytes(), pgm.as_slice()] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part);
+        }
+    }
     fs::create_dir(dir).map_err(ApiError::internal)?;
     let pgm_path = dir.join(name);
     let yaml_path = dir.join("map.yaml");
@@ -166,13 +189,14 @@ fn grid_arg(
 
 struct Job {
     _work: TempDir,
-    args: Vec<OsString>,
+    message: Vec<u8>,
     result: PathBuf,
     overlay: Option<PathBuf>,
 }
 
-fn prepare(operation: Operation, payload: Value) -> Result<Job, ApiError> {
-    let input = object(Some(&payload), "request")?;
+fn prepare(operation: Operation, mut upload: Upload, cache: bool) -> Result<Job, ApiError> {
+    let input = object(Some(&upload.payload), "request")?;
+    let mut digest = Sha256::new();
     let work = tempfile::Builder::new()
         .prefix("obv-map-align-")
         .tempdir()
@@ -195,7 +219,7 @@ fn prepare(operation: Operation, payload: Value) -> Result<Job, ApiError> {
                 .get(key)
                 .ok_or_else(|| ApiError::bad("Missing slam_origin_in_obv"))?;
             pose_arg(&mut args, pose, key, "--slam-obv")?;
-            let (pgm, yaml) = map_files(input.get("map"), &dir.join("map"))?;
+            let (pgm, yaml) = map_files(input.get("map"), &dir.join("map"), None, None)?;
             args.extend(["--pgm".into(), pgm.into(), "--yaml".into(), yaml.into()]);
             None
         }
@@ -203,7 +227,12 @@ fn prepare(operation: Operation, payload: Value) -> Result<Job, ApiError> {
             grid_arg(&mut args, input, "reference", true)?;
             grid_arg(&mut args, input, "moving", false)?;
             for prefix in ["reference", "moving"] {
-                let (pgm, yaml) = map_files(input.get(prefix), &dir.join(prefix))?;
+                let (pgm, yaml) = map_files(
+                    input.get(prefix),
+                    &dir.join(prefix),
+                    upload.files.remove(prefix),
+                    (cache && prefix == "reference").then_some(&mut digest),
+                )?;
                 args.extend([
                     format!("--{prefix}-pgm").into(),
                     pgm.into(),
@@ -222,9 +251,23 @@ fn prepare(operation: Operation, payload: Value) -> Result<Job, ApiError> {
             Some(path)
         }
     };
+    let key = if cache && matches!(operation, Operation::Align) {
+        format!("{:x}", digest.finalize())
+    } else {
+        String::new()
+    };
+    let mut command = vec![key];
+    for arg in args {
+        command.push(
+            arg.into_string()
+                .map_err(|_| ApiError::internal("Non-UTF8 job path"))?,
+        );
+    }
+    let mut message = serde_json::to_vec(&command).map_err(ApiError::internal)?;
+    message.push(b'\n');
     Ok(Job {
         _work: work,
-        args,
+        message,
         result,
         overlay,
     })
@@ -240,45 +283,108 @@ fn read_outputs(job: Job) -> Result<Value, ApiError> {
     Ok(Value::Object(result))
 }
 
-pub async fn run(binary: &Path, operation: Operation, payload: Value) -> Result<Value, ApiError> {
-    let job = spawn_blocking(move || prepare(operation, payload))
-        .await
-        .map_err(ApiError::internal)??;
-    let output = timeout(
-        Duration::from_secs(120),
-        Command::new(binary)
-            .args(&job.args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+struct Worker {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl Worker {
+    fn start(binary: &Path) -> std::io::Result<Self> {
+        let mut child = Command::new(binary)
+            .arg("worker")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
             .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| {
-        ApiError::new(
-            StatusCode::GATEWAY_TIMEOUT,
-            "C++ solver exceeded 120 seconds",
-        )
-    })?
-    .map_err(ApiError::internal)?;
-    match output.status.code() {
-        Some(0 | 2 | 3) => spawn_blocking(move || read_outputs(job))
-            .await
-            .map_err(ApiError::internal)?,
-        Some(1) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let message: String = stderr.trim().chars().take(2000).collect();
-            let message = if message.is_empty() {
-                "Solver rejected inputs".into()
-            } else {
-                message
-            };
-            Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message))
+            .spawn()?;
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Ok(Self {
+            child,
+            input,
+            output,
+        })
+    }
+
+    async fn exchange(&mut self, job: &Job) -> std::io::Result<String> {
+        self.input.write_all(&job.message).await?;
+        let mut line = String::new();
+        self.output.read_line(&mut line).await?;
+        Ok(line)
+    }
+}
+
+pub struct Pool {
+    binary: PathBuf,
+    cache: bool,
+    idle: Mutex<Vec<Worker>>,
+}
+
+impl Pool {
+    pub fn new(binary: PathBuf, cache: bool) -> Self {
+        Self {
+            binary,
+            cache,
+            idle: Mutex::new(Vec::new()),
         }
-        _ => Err(ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "C++ solver failed",
-        )),
+    }
+
+    pub async fn run(
+        &self,
+        operation: Operation,
+        upload: Upload,
+    ) -> Result<(Value, &'static str), ApiError> {
+        let cache = self.cache;
+        let job = spawn_blocking(move || prepare(operation, upload, cache))
+            .await
+            .map_err(ApiError::internal)??;
+        // The HTTP semaphore bounds active workers. A cancelled or timed-out
+        // exchange drops its child, so a later job cannot read a stale reply.
+        let idle = self.idle.lock().unwrap().pop();
+        let mut worker = if let Some(mut worker) = idle {
+            if worker
+                .child
+                .try_wait()
+                .map_err(ApiError::internal)?
+                .is_some()
+            {
+                worker = Worker::start(&self.binary).map_err(ApiError::internal)?;
+            }
+            worker
+        } else {
+            Worker::start(&self.binary).map_err(ApiError::internal)?
+        };
+        let reply = timeout(Duration::from_secs(120), worker.exchange(&job))
+            .await
+            .map_err(|_| {
+                ApiError::new(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "C++ solver exceeded 120 seconds",
+                )
+            })?
+            .map_err(ApiError::internal)?;
+        let (status, detail) = reply
+            .trim_end()
+            .split_once(' ')
+            .ok_or_else(|| ApiError::internal("Worker exited"))?;
+        if status == "1" {
+            self.idle.lock().unwrap().push(worker);
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                detail.chars().take(2000).collect::<String>(),
+            ));
+        }
+        let cache_status = match (status, detail) {
+            ("0" | "2" | "3", "hit") => "hit",
+            ("0" | "2" | "3", "miss") => "miss",
+            ("0" | "2" | "3", "off") => "off",
+            _ => return Err(ApiError::internal("Invalid worker response")),
+        };
+        self.idle.lock().unwrap().push(worker);
+        let value = spawn_blocking(move || read_outputs(job))
+            .await
+            .map_err(ApiError::internal)??;
+        Ok((value, cache_status))
     }
 }

@@ -79,8 +79,14 @@ std::vector<cv::Point2d> corners(const Grid& grid, Pose pose);
 Match align_maps(const Grid& reference, const Grid& moving,
                  std::optional<Pose> initial_in_reference, double wall_tolerance,
                  double interior_weight = 0.85);
+struct ReferenceFields {
+    std::vector<cv::Point2d> walls;
+    cv::Mat distance, free_space;
+};
+
 Match align_partial(const Grid& reference, const Grid& moving,
-                    std::optional<Pose> initial_in_reference, double wall_tolerance);
+                    std::optional<Pose> initial_in_reference, double wall_tolerance,
+                    ReferenceFields* cached = nullptr);
 cv::Mat overlay(const Grid& reference, const Grid& moving, std::optional<Pose> candidate,
                 const std::string& status, const std::optional<LandmarkQuality>& landmarks = {},
                 std::optional<cv::Rect> reference_crop = {});

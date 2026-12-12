@@ -1,12 +1,124 @@
+name: obv-algorithm-platform
+x-admin: &admin
+  image: python:3.12-alpine
+  read_only: true
+  volumes:
+    - ./gateway/apisix:/gateway:ro
+    - admin:/state
+  secrets: [obv_keys]
+  command: ["python", "-B", "/gateway/sync.py"]
+
 services:
-  obv-map-align:
-    build: .
-    image: obv-map-align:local
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.21
+    command:
+      - /usr/local/bin/etcd
+      - --data-dir=/data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+      - --auto-compaction-retention=1h
+    networks: [control]
+    volumes: [etcd-data:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/etcdctl", "endpoint", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks: [control]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  init:
+    <<: *admin
+    network_mode: none
+    command: ["python", "-B", "/gateway/sync.py", "init"]
+  gateway:
+    image: apache/apisix:3.14.1-debian
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export OBV_ADMIN_KEY="$$(cat /state/admin)"
+        exec /docker-entrypoint.sh docker-start
+    depends_on:
+      init: {condition: service_completed_successfully}
+      etcd: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/9180"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    ports:
+      - "${OBV_BIND:-127.0.0.1}:${OBV_PORT:-8765}:9080"
+    networks: [default, control, algorithms, metrics]
+    volumes:
+      - ./gateway/apisix/config.yaml:/usr/local/apisix/conf/config.yaml:ro
+      - admin:/state:ro
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+  sync:
+    <<: *admin
+    network_mode: service:gateway
+    depends_on:
+      gateway: {condition: service_healthy}
+    restart: "on-failure:3"
+  map-align:
+    build: ./services/map-align
+    image: obv-map-align:platform
     init: true
+    restart: unless-stopped
     environment:
       OBV_SOLVER_THREADS: "${OBV_SOLVER_THREADS:-8}"
-    ports:
-      - "127.0.0.1:${OBV_PORT:-8765}:8765"
+      OBV_WORKERS: "${OBV_WORKERS:-1}"
+      OBV_REFERENCE_CACHE: "${OBV_REFERENCE_CACHE:-true}"
+    networks: [algorithms]
     read_only: true
     tmpfs:
-      - /tmp:size=64m,mode=1777
+      - /tmp:size=768m,mode=1777
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    networks: [metrics]
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - metrics-data:/prometheus
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:12.3.1
+    profiles: [monitoring]
+    networks: [default, metrics]
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    secrets: [grafana_password]
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+    restart: unless-stopped
+
+networks:
+  metrics: {internal: true}
+  control: {internal: true}
+  algorithms: {internal: true}
+volumes:
+  admin:
+  etcd-data:
+  metrics-data:
+  grafana-data:
+secrets:
+  grafana_password:
+    file: ${OBV_GRAFANA_PASSWORD_PATH:-./secrets/grafana-password}
+  obv_keys:
+    file: ${OBV_KEYS_PATH:-./secrets/api-keys}

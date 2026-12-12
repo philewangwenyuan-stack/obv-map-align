@@ -1,0 +1,20 @@
+services:
+  gateway:
+    secrets: [digital_jwt_key]
+    environment:
+      OBV_JWT_SUBJECT: "${OBV_JWT_SUBJECT:-}"
+      OBV_JWT_PERMISSION: "${OBV_JWT_PERMISSION:-}"
+    volumes:
+      - ./gateway/apisix/obv_jwt.lua:/usr/local/apisix/apisix/obv_jwt.lua:ro
+    command:
+      - |
+        test -r /run/secrets/digital_jwt_key
+        test "$$(tr -d '\r\n' < /run/secrets/digital_jwt_key | wc -c)" -ge 32
+        export OBV_ADMIN_KEY="$$(cat /state/admin)"
+        exec /docker-entrypoint.sh docker-start
+  sync:
+    environment:
+      OBV_DIGITAL_JWT: "1"
+secrets:
+  digital_jwt_key:
+    file: ${OBV_JWT_KEY_PATH:-./secrets/digital-jwt-key}

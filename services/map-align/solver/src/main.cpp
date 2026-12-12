@@ -4,6 +4,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/core/utility.hpp>
 
+#include <yaml-cpp/yaml.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -138,13 +139,15 @@ void write_file(const fs::path& path, const char* data, std::size_t size) {
     output.close();
 }
 
+bool worker_mode = false;
+
 void report(const Options& options, const std::string& json) {
     if (const auto it = options.find("--json"); it != options.end()) {
         const auto path = fs::u8path(it->second.front());
         check_output(path, options);
         write_file(path, json.data(), json.size());
     }
-    std::cout << json;
+    if (!worker_mode) std::cout << json;
 }
 
 int place(int argc, char** argv) {
@@ -196,7 +199,13 @@ void landmark_json(std::ostringstream& json, const obv::LandmarkQuality& quality
     json << "\n    ]\n  }";
 }
 
-int align(int argc, char** argv) {
+struct ReferenceCache {
+    std::string key;
+    Grid grid;
+    obv::ReferenceFields fields;
+};
+
+int align(int argc, char** argv, ReferenceCache* cache = nullptr, const std::string& key = {}) {
     const auto options = parse(argc, argv, {{"--reference-pgm", 1}, {"--reference-yaml", 1},
         {"--moving-pgm", 1}, {"--moving-yaml", 1}, {"--reference-slam-obv", 3}, {"--reference-grid-obv", 3},
         {"--moving-slam-obv", 3}, {"--moving-grid-obv", 3}, {"--wall-tolerance", 1},
@@ -209,8 +218,14 @@ int align(int argc, char** argv) {
         throw std::runtime_error("JSON and overlay must use different paths");
     check_output(json_path, options);
     check_output(overlay_path, options);
-    const auto reference = obv::load_grid(fs::u8path(required(options, "--reference-pgm")),
-                                         fs::u8path(required(options, "--reference-yaml")));
+    Grid reference;
+    if (cache && cache->key == key) {
+        reference = cache->grid;
+    } else {
+        reference = obv::load_grid(fs::u8path(required(options, "--reference-pgm")),
+                                   fs::u8path(required(options, "--reference-yaml")));
+        if (cache) *cache = ReferenceCache{key, reference, {}};
+    }
     const auto moving = obv::load_grid(fs::u8path(required(options, "--moving-pgm")),
                                       fs::u8path(required(options, "--moving-yaml")));
     const auto anchor = grid_arg(reference, options, "reference");
@@ -238,7 +253,8 @@ int align(int argc, char** argv) {
         switch (config.mode) {
             case obv::AlignmentMode::landmarks: return obv::align_landmarks(reference, moving, config);
             case obv::AlignmentMode::partial_overlap:
-                return obv::align_partial(reference, moving, seed, config.wall_tolerance);
+                return obv::align_partial(reference, moving, seed, config.wall_tolerance,
+                                          cache ? &cache->fields : nullptr);
             default:
                 return obv::align_maps(reference, moving, seed, config.wall_tolerance,
                     config.mode == obv::AlignmentMode::equal_walls ? 0 : config.interior_weight);
@@ -328,6 +344,36 @@ int align(int argc, char** argv) {
     return accepted ? 0 : match.status == "needs_review" ? 2 : 3;
 }
 
+// Private pipe protocol: a JSON array of strings, then one status line.
+// Files are scoped to one Rust job. Only decoded reference data survives.
+int worker() {
+    worker_mode = true;
+    cv::setNumThreads(solver_threads());
+    ReferenceCache reference;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        try {
+            auto args = YAML::Load(line).as<std::vector<std::string>>();
+            if (args.size() < 3 || (args[1] != "align" && args[1] != "place"))
+                throw std::runtime_error("Invalid worker command");
+            std::vector<char*> argv;
+            for (auto& arg : args) argv.push_back(arg.data());
+            const auto argc = static_cast<int>(argv.size());
+            const bool cacheable = args[1] == "align" && !args[0].empty();
+            const bool hit = cacheable && reference.key == args[0];
+            const int status = args[1] == "place" ? place(argc, argv.data()) :
+                align(argc, argv.data(), cacheable ? &reference : nullptr, args[0]);
+            std::cout << status << ' ' << (cacheable ? (hit ? "hit" : "miss") : "off") << std::endl;
+        } catch (const std::exception& error) {
+            std::string message(error.what());
+            std::replace(message.begin(), message.end(), '\n', ' ');
+            std::replace(message.begin(), message.end(), '\r', ' ');
+            std::cout << "1 obv-map-align: " << message << std::endl;
+        }
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -337,6 +383,7 @@ int main(int argc, char** argv) {
             usage();
             return 0;
         }
+        if (command == "worker") return worker();
         if (command == "place") return place(argc, argv);
         if (command == "align") {
             cv::setNumThreads(solver_threads());
