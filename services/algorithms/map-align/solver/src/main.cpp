@@ -249,6 +249,7 @@ int align(int argc, char** argv, ReferenceCache* cache = nullptr, const std::str
     }
     std::optional<Pose> seed;
     if (initial) seed.emplace(obv::compose(obv::inverse(*anchor), *initial));
+    if (worker_mode && std::getenv("ALGO_PROGRESS")) std::cout << "matching" << std::endl;
     const auto match = [&] {
         switch (config.mode) {
             case obv::AlignmentMode::landmarks: return obv::align_landmarks(reference, moving, config);
@@ -336,6 +337,7 @@ int align(int argc, char** argv, ReferenceCache* cache = nullptr, const std::str
     }
     json << "]\n}\n";
     std::vector<unsigned char> png;
+    if (worker_mode && std::getenv("ALGO_PROGRESS")) std::cout << "overlay" << std::endl;
     if (!cv::imencode(".png", obv::overlay(reference, moving, match.candidate_in_reference,
                                            match.status, match.landmarks, match.reference_crop), png))
         throw std::runtime_error("Unable to encode overlay");

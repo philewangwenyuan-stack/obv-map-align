@@ -1,5 +1,6 @@
 {
   "name": "map-align",
+  "async_jobs": true,
   "target": "map-align:8765",
   "paths": [
     "/v1/place",

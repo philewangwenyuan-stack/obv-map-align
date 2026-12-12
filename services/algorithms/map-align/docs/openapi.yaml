@@ -29,6 +29,10 @@ paths:
                   status: {const: ok}
   /v1/place:
     post:
+      parameters:
+        - in: header
+          name: Prefer
+          schema: {type: string, enum: [respond-async]}
       operationId: placeMap
       summary: 根据 SLAM 原点绝对位姿放置单张地图
       requestBody:
@@ -42,6 +46,18 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PlaceResult'}
+        '202':
+          description: 异步受理，通过 poll 查询
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, poll, status]
+                properties:
+                  job_id: {type: string}
+                  poll: {type: string}
+                  status: {const: queued}
+        '503': {description: 调度暂不可用}
         '401': {description: 凭证缺失、无效、过期或同时提供了两种凭证}
         '403': {description: 未授权使用该算法}
         '429': {description: 网关限流或并发已满}
@@ -54,6 +70,10 @@ paths:
         '504': {$ref: '#/components/responses/SolverTimeout'}
   /v1/align:
     post:
+      parameters:
+        - in: header
+          name: Prefer
+          schema: {type: string, enum: [respond-async]}
       operationId: alignMaps
       summary: 将移动图配准到已知 OBV 位姿的参考图
       requestBody:
@@ -67,6 +87,18 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AlignResult'}
+        '202':
+          description: 异步受理，通过 poll 查询
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, poll, status]
+                properties:
+                  job_id: {type: string}
+                  poll: {type: string}
+                  status: {const: queued}
+        '503': {description: 调度暂不可用}
         '401': {description: 凭证缺失、无效、过期或同时提供了两种凭证}
         '403': {description: 未授权使用该算法}
         '429': {description: 网关限流或并发已满}
@@ -79,6 +111,10 @@ paths:
         '504': {$ref: '#/components/responses/SolverTimeout'}
   /v2/align:
     post:
+      parameters:
+        - in: header
+          name: Prefer
+          schema: {type: string, enum: [respond-async]}
       operationId: alignFiles
       summary: 上传原始 PGM 和 YAML 并进行配准
       requestBody:
@@ -105,6 +141,18 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AlignResult'}
+        '202':
+          description: 异步受理，通过 poll 查询
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, poll, status]
+                properties:
+                  job_id: {type: string}
+                  poll: {type: string}
+                  status: {const: queued}
+        '503': {description: 调度暂不可用}
         '401': {description: 凭证缺失、无效、过期或同时提供了两种凭证}
         '403': {description: 未授权使用该算法}
         '429': {description: 网关限流或并发已满}
@@ -115,6 +163,38 @@ paths:
         '422': {$ref: '#/components/responses/Rejected'}
         '500': {$ref: '#/components/responses/Failed'}
         '504': {$ref: '#/components/responses/SolverTimeout'}
+  /v1/jobs/{id}:
+    servers: [{url: /api/map-align}]
+    get:
+      operationId: mapJobStatus
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 阶段进度及完成后的结果链接
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {enum: [queued, running, completed, failed]}
+                  stage: {type: string}
+                  progress: {type: integer, minimum: 0, maximum: 100}
+                  queue_position: {type: integer}
+                  result: {type: string}
+                  http_status: {type: integer}
+        '404': {description: 不存在、已过期或调用身份不符}
+  /v1/jobs/{id}/result:
+    servers: [{url: /api/map-align}]
+    get:
+      operationId: mapJobResult
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: 同步调用的原始业务结果}
+        '409': {description: 尚未完成}
+        '404': {description: 不存在、已过期或调用身份不符}
+        default: {description: 计算失败时返回原 HTTP 错误}
 components:
   securitySchemes:
     DigitalBearer:

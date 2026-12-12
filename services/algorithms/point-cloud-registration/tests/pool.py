@@ -41,16 +41,12 @@ print("pool", health, flush=True)
 with concurrent.futures.ThreadPoolExecutor(n) as pool:
     urls = list(pool.map(submit, range(n)))
 assert len(set(urls)) == n
-assert get(prefix+"/health")["available"] == 0
-try:
-    submit(None)
-    raise AssertionError("excess submission was accepted")
-except HTTPError as e:
-    assert e.code == 429
-    print("overload 429", flush=True)
-
+urls.append(submit(None))
+extra = get(urls[-1])
+assert extra["stage"] == "queued", extra["stage"]
+print("excess request queued", extra.get("queue_position"))
 for _ in range(180):
-    if get(prefix+"/health")["available"] == n:
+    if get(urls[-1])["status"] != "running":
         break
     time.sleep(1)
 else:
@@ -65,4 +61,4 @@ for url in urls:
     with urlopen(Request(host+path, headers=headers), timeout=30) as r:
         assert len(r.read().split(b"DATA binary\n",1)[1]) == 142653*16
     time.sleep(.27)
-print("PASS", n, "concurrent results and downloads")
+print("PASS", len(urls), "concurrent results and downloads")

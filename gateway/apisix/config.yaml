@@ -2,6 +2,8 @@ apisix:
   router:
     http: radixtree_uri_with_parameter
   node_listen: 9080
+  # Docker can change upstream addresses when services are recreated.
+  dns_resolver_valid: 5
   enable_admin: true
   enable_control: false
   enable_ipv6: false

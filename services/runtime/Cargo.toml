@@ -1,0 +1,12 @@
+[package]
+name = "algo-runtime"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+axum = { version="0.8", default-features=false, features=["http1","json","tokio","multipart"] }
+serde_json="1"
+serde_yaml_ng="0.10"
+redis = {version="0.27", default-features=false}
+tempfile="3"
+tokio = {version="1", features=["rt","sync","time","fs","process","io-util","net","macros"]}

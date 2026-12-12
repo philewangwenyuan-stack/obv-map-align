@@ -46,15 +46,18 @@ void run(Cache& cache,const string& refpath,const string& movpath,const string& 
         }
         require(o.get("partial_overlap",true).asBool(),"Only partial overlap mode supported");
         bool enabled=worker && !getenv("PCD_DISABLE_CACHE");
+        if(worker && getenv("ALGO_PROGRESS"))cout<<"reading"<<endl;
         string state=cache.prepare(refpath,enabled);
         Cloud mov(movpath);
         Level b(mov.p);
         Points fit;
         for(size_t i=0;i<mov.p.size();i++)if(i%5)fit.push_back(mov.p[i]);
         auto& ref=*cache.reference;
+        if(worker && getenv("ALGO_PROGRESS"))cout<<"coarse"<<endl;
         auto solutions=solve(ref,b.crop(fit),b,weights,voxel);
         Points aligned;
         vector<double> distances;
+        if(worker && getenv("ALGO_PROGRESS"))cout<<"validation"<<endl;
         J j=evaluate(ref.cloud,mov,ref.level,b,solutions,o,cache.index,aligned,distances);
         bool files=j["status"]!="no_match"&&!o.get("pose_only",false).asBool();
         ofstream out(root+"/result.json");

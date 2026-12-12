@@ -196,6 +196,7 @@ struct Reference {
 vector<Hyp> solve(Reference& ref,const Points& b,const Level& lb,Weights weights,double voxel){
     const Level& la=ref.level;
     auto candidates=coarse(ref.spec,b,la,lb);
+    if(getenv("ALGO_PROGRESS"))std::cout<<"refining"<<std::endl;
     const bool slab=la.underside>0 && !lb.underside && abs((la.underside-la.low)-(lb.high-lb.low))<.35;
     ref.configure(slab,weights,voxel);
     for(double s:{.38,.18,max(.09,voxel)}){

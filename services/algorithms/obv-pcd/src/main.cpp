@@ -1,8 +1,8 @@
 #include "geometry.hpp"
-#include <httplib.h>
+#include <fstream>
 #include <curl/curl.h>
 #include <zip.h>
-#include <atomic>
+
 #include <charconv>
 
 string base64url(View s) {
@@ -125,50 +125,40 @@ static double resolution(const string& s) {
     check(r.ec==errc() && r.ptr==s.data()+s.size(),"Invalid resolution_m");
     return value;
 }
-static void convert(const httplib::Request& req,httplib::Response& res) {
-    static atomic_flag busy;
-    auto error=[&](int code,string message) {
-        res.status=code;
-        res.set_content(J{{"error",message}}.dump(),"application/json");
-    };
-    if(busy.test_and_set()) return error(429,"Worker busy");
-    struct Unlock {~Unlock(){busy.clear();}} unlock;
-    try {
-        check(req.get_header_value("Content-Encoding").empty(),"Send an uncompressed HTTP body");
-        auto type=req.get_header_value("Content-Type");
-        unique_ptr<Archive> zip;
-        unique_ptr<Viewing> viewing;
-        function<string(const string&)> reader;
-        double step=0.05;
-        if(type.starts_with("application/json")) {
-            check(req.body.size()<=4*MB,"Viewing JSON exceeds 4 MiB");
-            auto j=J::parse(req.body);
-            step=j.value("resolution_m",step);
-            viewing=make_unique<Viewing>(j);
-            reader=cref(*viewing);
-        } else if(type.starts_with("application/zip") || req.is_multipart_form_data()) {
-            const string* input=&req.body;
-            if(req.is_multipart_form_data()) {
-                check(req.files.count("file")==1,"Upload one file field");
-                input=&req.files.find("file")->second.content;
-                if(req.has_file("resolution_m")) step=resolution(req.files.find("resolution_m")->second.content);
-            }
-            zip=make_unique<Archive>(*input);
-            reader=cref(*zip);
-        } else return error(415,"Expected JSON, ZIP or multipart/form-data");
-        Converter c(step,reader);
-        c.run();
-        res.set_header("Cache-Control","no-store");
-        res.set_header("Content-Disposition","attachment; filename=\"model.pcd\"");
-        res.set_header("X-PCD-Points",to_string(c.cloud.seen.size()));
-        res.set_header("X-PCD-B3dm-Faces",to_string(c.bfaces));
-        res.set_header("X-PCD-I3dm-Faces",to_string(c.ifaces));
-        res.set_header("X-PCD-Instances",to_string(c.instances));
-        res.set_content(c.cloud.pcd(),"application/octet-stream");
-    } catch(const Upstream& e) {error(502,e.what());}
-      catch(const J::exception&) {error(422,"Invalid input, JSON or unsupported model schema");}
-      catch(const runtime_error& e) {error(422,e.what());}
-      catch(...) {error(500,"Conversion failed");}
+// The Rust service owns transport and input validation. Only private
+// job directories cross the pipe. Never log tokens or request bodies.
+static J convert(const string& line) {
+    auto request=J::parse(line);
+    string root=request.at("dir");
+    ifstream file(root+"/input",ios::binary|ios::ate);
+    check(file && file.tellg()>0 && file.tellg()<=streamoff(32*MB),"Invalid input size");
+    string bytes(file.tellg(),'\0');
+    file.seekg(0);
+    check(bool(file.read(bytes.data(),bytes.size())),"Read failed");
+    unique_ptr<Archive> zip;
+    unique_ptr<Viewing> viewing;
+    function<string(const string&)> reader;
+    double step=0.05;
+    if(request.at("json")==true){
+        auto j=J::parse(bytes);
+        step=j.value("resolution_m",step);
+        viewing=make_unique<Viewing>(j);
+        reader=cref(*viewing);
+    }else{
+        step=resolution(request.at("step").get<string>());
+        zip=make_unique<Archive>(bytes);
+        reader=cref(*zip);
+    }
+    cout<<"sampling"<<endl;
+    Converter c(step,reader);
+    c.run();
+    cout<<"writing"<<endl;
+    ofstream out(root+"/model.pcd",ios::binary);
+    out<<c.cloud.pcd();
+    out.close();
+    check(bool(out),"Cannot write PCD");
+    return {{"status",200},{"points",c.cloud.seen.size()},{"b3dm-faces",c.bfaces},
+            {"i3dm-faces",c.ifaces},{"instances",c.instances}};
 }
 
 int main(int argc,char** argv) {
@@ -189,14 +179,18 @@ int main(int argc,char** argv) {
             cout<<c.bfaces<<" + "<<c.ifaces<<" faces, "<<c.instances<<" instances, "<<c.cloud.seen.size()<<" points\n";
             return 0;
         }
-        check(argc==1,"Usage: obv-pcd [input.zip output.pcd [resolution_m]]");
+        check(argc==2 && string(argv[1])=="--worker","Usage: obv-pcd input.zip output.pcd [resolution_m] or --worker");
         check(curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK,"curl init failed");
-        httplib::Server server;
-        server.new_task_queue=[](){return new httplib::ThreadPool(4);};
-        server.set_payload_max_length(32*MB);
-        server.set_read_timeout(30);
-        server.Get("/health",[](const auto&,auto& r){r.set_content(R"({"status":"ok"})","application/json");});
-        server.Post("/v1/convert",convert);
-        return server.listen("0.0.0.0",8080)?0:1;
+        string line;
+        while(getline(cin,line)){
+            J r;
+            try {r=convert(line);}
+            catch(const Upstream& e){r={{"status",502},{"error",e.what()}};}
+            catch(const J::exception&){r={{"status",422},{"error","Invalid input, JSON or unsupported model schema"}};}
+            catch(const runtime_error& e){r={{"status",422},{"error",e.what()}};}
+            catch(...){r={{"status",500},{"error","Conversion failed"}};}
+            cout<<r.dump()<<endl;
+        }
+        return 0;
     } catch(const exception& e) {cerr<<e.what()<<'\n';return 1;}
 }

@@ -1,0 +1,29 @@
+# 所有算法共享的运行中任务预算，不含空闲缓存和 HTTP 缓冲区。
+cpu_threads: 24
+memory_mib: 6144
+max_running: 6
+max_queued: 24
+sync_wait_s: 10
+async_wait_s: 120
+algorithms:
+  map-align:
+    min_workers: 1
+    max_workers: 2
+    threads: 8
+    memory_mib: 768
+    idle_s: 300
+    queue: 8
+  point-cloud-registration:
+    min_workers: 0
+    max_workers: 2
+    threads: 8
+    memory_mib: 1400
+    idle_s: 180
+    queue: 8
+  obv-pcd:
+    min_workers: 0
+    max_workers: 1
+    threads: 1 # 当前转换器为单线程
+    memory_mib: 1152
+    idle_s: 120
+    queue: 4

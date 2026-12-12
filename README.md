@@ -7,8 +7,11 @@ obv-algorithm-platform/
 │       ├── obv_jwt.lua
 │       └── sync.py
 ├── services/
+│   ├── runtime/             # Rust 调度库、YAML 及 Redis 准入脚本
 │   └── algorithms/
-│       └── map-align/       # 地图配准微服务
+│       ├── map-align/       # 地图配准
+│       ├── obv-pcd/         # BIM 转点云
+│       └── point-cloud-registration/ # 三维点云配准
 ├── monitoring/
 │   ├── grafana/             # 可视化仪表盘
 │   ├── prometheus/          # 指标采集
@@ -23,11 +26,11 @@ obv-algorithm-platform/
 
 # 高精数字地图算法服务平台
 
-Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端限流计数。首个服务为 Rust HTTP + C++20 地图配准。服务独立构建，通过内部网络接入网关。
+Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端限流计数。三个算法统一采用 Rust HTTP 和 C++20 Worker，独立的 redis-task 协调全局资源。服务独立构建，通过内部网络接入网关。
 
-[接入 HTTP 和 WebSocket](docs/onboarding.md) · [开启可视化监控](docs/monitoring.md) · [数字平台鉴权](docs/digital-jwt.md)
+[算法开发框架、调度与任务 API](docs/algorithm-runtime.md) · [调度 YAML](services/runtime/scheduler.yaml) · [接入 HTTP 和 WebSocket](docs/onboarding.md) · [开启可视化监控](docs/monitoring.md) · [数字平台鉴权](docs/digital-jwt.md)
 
-升级时沿用原项目目录、Compose 项目名、命名卷和 secrets。服务源码现位于 services/algorithms/map-align。先备份 etcd 和配置，按原部署保留 JWT 覆盖文件。更新后重建服务并重启 gateway，确认 sync 成功。监控仍通过 monitoring profile 显式开启。
+升级时沿用原项目目录、Compose 项目名、命名卷和 secrets。算法服务源码位于 services/algorithms。先备份 etcd 和配置，按原部署保留 JWT 覆盖文件。更新后重建服务并重启 gateway，确认 sync 成功。监控仍通过 monitoring profile 显式开启。
 
 ## 服务器部署
 

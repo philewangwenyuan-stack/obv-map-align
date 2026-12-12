@@ -1,6 +1,6 @@
 # OBV 轻量化模型转 PCD
 
-C++20 服务从第 4 步开始工作。调用方完成 SPLM 查询、BIMBase OAuth 和 Viewing 转换结果查询。服务不连接数据库，不需要 ClientSecret。它根据清单请求几何分片，按 5 cm 默认步长采样并返回二进制附件。坐标为模型局部坐标，单位为米。
+[统一调度与异步接口](../../../docs/algorithm-runtime.md)。Rust 负责 HTTP 和任务管理，C++20 转换器从第 4 步开始工作。调用方完成 SPLM 查询、BIMBase OAuth 和 Viewing 转换结果查询。服务不连接数据库，不需要 ClientSecret。它根据清单请求几何分片，按 5 cm 默认步长采样并返回二进制附件。坐标为模型局部坐标，单位为米。
 
 ## 部署
 
@@ -13,7 +13,7 @@ docker compose run --rm --no-deps sync
 curl -fsS http://127.0.0.1:8765/api/obv-pcd/health
 ```
 
-以上命令假设网关已运行。Linux 使用多个配置文件时按现有环境显式设置 COMPOSE_FILE=compose.yaml:compose.jwt.yaml:compose.override.yaml，Windows 使用分号。升级后如已启用监控，重启 Prometheus 以加载健康探测。网关业务指标随请求自动出现。单实例限一个转换任务，适合单楼层同步下载。扩容时要同时调整路由并发和负载均衡。
+以上命令假设网关已运行。Linux 使用多个配置文件时按现有环境显式设置 COMPOSE_FILE=compose.yaml:compose.jwt.yaml:compose.override.yaml，Windows 使用分号。升级后如已启用监控，重启 Prometheus 以加载健康探测。网关业务指标随请求自动出现。默认一个按需启动的计算进程，支持有界排队，空闲 120 秒回收。加 Prefer: respond-async 可异步提交。
 
 ## HTTP
 
@@ -94,7 +94,7 @@ HTTP 200，Content-Type 为 application/octet-stream。PCD v0.7，字段 x y z�
 在服务目录构建镜像并挂载可由 UID 10001 写入的输出目录。命令行最后一个参数是步长。
 
 ```sh
-docker build -t obv-pcd:platform .
+docker build -t obv-pcd:platform -f Dockerfile ../..
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" obv-pcd:platform \
   /data/HNLBZF-S-F3-LOD.zip /data/model.pcd 0.05
 ```

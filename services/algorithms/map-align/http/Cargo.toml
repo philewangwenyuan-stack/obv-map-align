@@ -13,3 +13,4 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 sha2 = "0.10"
+algo-runtime = {path="../../../runtime"}

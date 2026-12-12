@@ -1,0 +1,362 @@
+{
+  "uid": "obv-tasks",
+  "title": "算法任务 · 队列与资源调度",
+  "schemaVersion": 39,
+  "tags": [
+    "obv-platform"
+  ],
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "运行与排队任务",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "obv-prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "algo_running",
+          "legendFormat": "{{algorithm}} · running",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "algo_queued",
+          "legendFormat": "{{algorithm}} · queued",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "存活 Worker 与配置上限",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "obv-prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "algo_workers",
+          "legendFormat": "{{algorithm}} · workers",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "algo_max_workers",
+          "legendFormat": "{{algorithm}} · max_workers",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "预留计算线程",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "obv-prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "algo_cpu_threads",
+          "legendFormat": "{{algorithm}} · cpu_threads",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "运行任务内存预算（MiB）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "obv-prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 12,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "algo_memory_mib",
+          "legendFormat": "{{algorithm}} · memory_mib",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "完成与失败（次/分钟）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "obv-prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 0,
+        "y": 16
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "60 * rate(algo_completed_total[5m])",
+          "legendFormat": "{{algorithm}} · completed_total",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "60 * rate(algo_failed_total[5m])",
+          "legendFormat": "{{algorithm}} · failed_total",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "调度拒绝（次/分钟）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "obv-prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 12,
+        "y": 16
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "60 * rate(algo_rejected_total[5m])",
+          "legendFormat": "{{algorithm}} · rejected_total",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "平均排队时间（毫秒，近 5 分钟）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "obv-prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 0,
+        "y": 24
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(algo_wait_ms_total[5m]) / rate(algo_starts_total[5m])",
+          "legendFormat": "{{algorithm}} · wait_ms_total",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "平均执行时间（毫秒，近 5 分钟）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "obv-prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 12,
+        "y": 24
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(algo_run_ms_total[5m]) / rate(algo_exits_total[5m])",
+          "legendFormat": "{{algorithm}} · run_ms_total",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obv-prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    }
+  ]
+}

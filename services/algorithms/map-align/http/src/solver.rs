@@ -284,6 +284,8 @@ fn read_outputs(job: Job) -> Result<Value, ApiError> {
 }
 
 struct Worker {
+    _live: algo_runtime::Live,
+    last: std::time::Instant,
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -293,6 +295,11 @@ impl Worker {
     fn start(binary: &Path) -> std::io::Result<Self> {
         let mut child = Command::new(binary)
             .arg("worker")
+            .env("ALGO_PROGRESS", "1")
+            .env(
+                "OBV_SOLVER_THREADS",
+                algo_runtime::config().threads.to_string(),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -301,16 +308,31 @@ impl Worker {
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
         Ok(Self {
+            _live: algo_runtime::Live::new(),
+            last: std::time::Instant::now(),
             child,
             input,
             output,
         })
     }
 
-    async fn exchange(&mut self, job: &Job) -> std::io::Result<String> {
+    async fn exchange(
+        &mut self,
+        job: &Job,
+        progress: &algo_runtime::Progress,
+    ) -> std::io::Result<String> {
         self.input.write_all(&job.message).await?;
         let mut line = String::new();
-        self.output.read_line(&mut line).await?;
+        loop {
+            line.clear();
+            self.output.read_line(&mut line).await?;
+            match line.trim() {
+                "matching" => progress.set("matching", 35),
+                "overlay" => progress.set("overlay", 90),
+                _ => break,
+            }
+        }
+        self.last = std::time::Instant::now();
         Ok(line)
     }
 }
@@ -330,10 +352,30 @@ impl Pool {
         }
     }
 
+    pub fn maintain(&self) {
+        let mut idle = self.idle.lock().unwrap();
+        let c = algo_runtime::config();
+        let mut i = 0;
+        idle.retain_mut(|w| {
+            if !matches!(w.child.try_wait(), Ok(None)) {
+                return false;
+            }
+            i += 1;
+            i <= c.min || w.last.elapsed() < c.idle
+        });
+        while algo_runtime::LIVE.load(std::sync::atomic::Ordering::Relaxed) < c.min {
+            if let Ok(w) = Worker::start(&self.binary) {
+                idle.push(w)
+            } else {
+                break;
+            }
+        }
+    }
     pub async fn run(
         &self,
         operation: Operation,
         upload: Upload,
+        progress: &algo_runtime::Progress,
     ) -> Result<(Value, &'static str), ApiError> {
         let cache = self.cache;
         let job = spawn_blocking(move || prepare(operation, upload, cache))
@@ -356,7 +398,7 @@ impl Pool {
             Worker::start(&self.binary).map_err(ApiError::internal)?
         };
         let timer = crate::metrics::solving();
-        let reply = timeout(Duration::from_secs(120), worker.exchange(&job))
+        let reply = timeout(Duration::from_secs(120), worker.exchange(&job, progress))
             .await
             .map_err(|_| {
                 ApiError::new(

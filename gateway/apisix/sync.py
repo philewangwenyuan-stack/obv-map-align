@@ -80,6 +80,8 @@ def configure(service, clients):
 
 def endpoints(service):
     # Existing POST-only manifests keep their route IDs and shared quotas.
+    if service.get("async_jobs"):
+        yield "obv-" + service["name"] + "_jobs", {"methods": ["GET"], "paths": ["/v1/jobs/:id", "/v1/jobs/:id/result"]}
     if "routes" not in service:
         yield "obv-" + service["name"], {"methods": ["POST"], "paths": service["paths"]}
         return
@@ -124,7 +126,7 @@ def validate_routes(service, routes):
 
 def configure_route(service, allowed, upstream, prefix, uid, endpoint):
     paths = [prefix + path for path in endpoint["paths"]]
-    if service.get("legacy"):
+    if service.get("legacy") and endpoint["methods"] == ["POST"]:
         paths.extend(endpoint["paths"])
     annotate = ("return function(conf,ctx) "
                 "ctx.var.obv_api=ctx.var.request_method .. ' ' .. (ctx.curr_req_matched._path or ctx.route_id); ")

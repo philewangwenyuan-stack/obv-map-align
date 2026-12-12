@@ -1,3 +1,4 @@
+use algo_runtime as rt;
 mod metrics;
 mod solver;
 use axum::{
@@ -242,7 +243,9 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Result<Respo
         .path_and_query()
         .map_or("/", |path| path.as_str());
     let operation = match (request.method(), path) {
-        (&Method::GET, "/metrics") => return Ok(metrics::render().into_response()),
+        (&Method::GET, "/metrics") => {
+            return Ok((metrics::render() + &rt::metrics()).into_response())
+        }
         (&Method::GET, "/health") => return Ok(Json(json!({ "status": "ok" })).into_response()),
         (&Method::POST, "/v1/place") => solver::Operation::Place,
         (&Method::POST, "/v1/align" | "/v2/align") => solver::Operation::Align,
@@ -257,11 +260,26 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Result<Respo
         }
     };
     let binary = path == "/v2/align";
+    let h = request.headers().clone();
+    let upload = read_payload(request, binary).await?;
+    Ok(rt::submit(h, move |p| async move {
+        compute(app, operation, upload, p)
+            .await
+            .unwrap_or_else(IntoResponse::into_response)
+    })
+    .await)
+}
+async fn compute(
+    app: Arc<App>,
+    operation: solver::Operation,
+    upload: Upload,
+    p: rt::Progress,
+) -> Result<Response, ApiError> {
     let waiting = metrics::waiting();
     let _slot = app.job_slot.acquire().await.map_err(ApiError::internal)?;
     drop(waiting);
-    let upload = read_payload(request, binary).await?;
-    let (result, cache) = app.pool.run(operation, upload).await?;
+    p.set("preparing", 15);
+    let (result, cache) = app.pool.run(operation, upload, &p).await?;
     let outcome = match result.get("status").and_then(Value::as_str) {
         Some("accepted") => "accepted",
         Some("needs_review") => "needs_review",
@@ -283,12 +301,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !binary.is_file() {
         return Err(format!("C++ executable not found: {}", binary.display()).into());
     }
-    let workers: usize = std::env::var("OBV_WORKERS")
-        .unwrap_or_else(|_| "1".into())
-        .parse()?;
-    if !(1..=16).contains(&workers) {
-        return Err("OBV_WORKERS must be 1..16".into());
-    }
+    let workers = rt::init("map-align").max;
     let cache: bool = std::env::var("OBV_REFERENCE_CACHE")
         .unwrap_or_else(|_| "true".into())
         .parse()?;
@@ -296,11 +309,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         pool: solver::Pool::new(binary, cache),
         job_slot: Semaphore::new(workers),
     });
+    rt::cleanup();
+    let bg = app.clone();
+    tokio::spawn(async move {
+        loop {
+            bg.pool.maintain();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
     let listener = TcpListener::bind(SocketAddrV4::new(options.bind, options.port)).await?;
     println!("Listening on http://{}", listener.local_addr()?);
     axum::serve(
         listener,
         Router::new()
+            .route(
+                "/v1/jobs/{id}",
+                axum::routing::get(|r: Request| async move {
+                    rt::lookup(
+                        r.headers(),
+                        r.uri().path().split('/').nth(3).unwrap_or(""),
+                        false,
+                    )
+                }),
+            )
+            .route(
+                "/v1/jobs/{id}/result",
+                axum::routing::get(|r: Request| async move {
+                    rt::lookup(
+                        r.headers(),
+                        r.uri().path().split('/').nth(3).unwrap_or(""),
+                        true,
+                    )
+                }),
+            )
             .fallback(dispatch)
             .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
             .with_state(app),

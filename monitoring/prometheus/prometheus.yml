@@ -9,6 +9,9 @@ scrape_configs:
   - job_name: map-align
     static_configs:
       - targets: ["map-align:8765"]
+  - job_name: algorithm-workers
+    static_configs:
+      - targets: ["point-cloud-registration:8080", "obv-pcd:8080"]
   - job_name: node
     static_configs:
       - targets: ["node:9100"]

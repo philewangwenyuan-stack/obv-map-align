@@ -1,5 +1,6 @@
 {
   "name": "obv-pcd",
+  "async_jobs": true,
   "target": "obv-pcd:8080",
   "paths": [
     "/v1/convert"
@@ -10,7 +11,7 @@
   ],
   "rate": 1,
   "burst": 2,
-  "concurrency": 1,
+  "concurrency": 6,
   "timeout": 135,
   "digital_jwt": true
 }

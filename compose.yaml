@@ -8,7 +8,27 @@ x-admin: &admin
   secrets: [obv_keys]
   command: ["python", "-B", "/gateway/sync.py"]
 
+x-runtime: &runtime
+  depends_on:
+    redis-task: {condition: service_healthy}
+  volumes:
+    - ${ALGO_CONFIG_PATH:-./services/runtime/scheduler.yaml}:/etc/algo/scheduler.yaml:ro
+x-runtime-env: &runtime-env
+  ALGO_REDIS: redis://redis-task:6379/
+  ALGO_CONFIG: /etc/algo/scheduler.yaml
+
 services:
+  redis-task:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    networks: [tasks]
+    volumes: [task-data:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 12
   etcd:
     image: quay.io/coreos/etcd:v3.5.21
     command:
@@ -72,10 +92,11 @@ services:
       gateway: {condition: service_healthy}
     restart: "on-failure:3"
   point-cloud-registration:
-    build: ./services/algorithms/point-cloud-registration
+    <<: *runtime
+    build: {context: ./services, dockerfile: algorithms/point-cloud-registration/Dockerfile}
     image: obv-registration:platform
     restart: unless-stopped
-    networks: [algorithms]
+    networks: [algorithms, tasks, metrics]
     init: true
     read_only: true
     cap_drop: [ALL]
@@ -83,12 +104,14 @@ services:
     mem_limit: "${PCD_MEMORY_LIMIT:-4g}"
     pids_limit: 192
     environment:
-      PCD_WORKERS: "${PCD_WORKERS:-1}"
-      PCD_THREADS: "${PCD_THREADS:-8}"
+      <<: *runtime-env
+      PCD_WORKERS: ${PCD_WORKERS:-}
+      PCD_THREADS: ${PCD_THREADS:-}
     tmpfs:
       - /tmp:size=1536m,mode=1777
   obv-pcd:
-    build: ./services/algorithms/obv-pcd
+    <<: *runtime
+    build: {context: ./services, dockerfile: algorithms/obv-pcd/Dockerfile}
     image: obv-pcd:platform
     restart: unless-stopped
     init: true
@@ -97,19 +120,23 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 1536m
     pids_limit: 32
-    networks: [algorithms, bimbase-egress]
+    networks: [algorithms, bimbase-egress, tasks, metrics]
+    tmpfs: ["/tmp:size=512m,mode=1777"]
     environment:
+      <<: *runtime-env
       BIMBASE_URL: "${BIMBASE_URL:-}"
   map-align:
-    build: ./services/algorithms/map-align
+    <<: *runtime
+    build: {context: ./services, dockerfile: algorithms/map-align/Dockerfile}
     image: obv-map-align:platform
     init: true
     restart: unless-stopped
     environment:
-      OBV_SOLVER_THREADS: "${OBV_SOLVER_THREADS:-8}"
-      OBV_WORKERS: "${OBV_WORKERS:-1}"
+      <<: *runtime-env
+      OBV_SOLVER_THREADS: ${OBV_SOLVER_THREADS:-}
+      OBV_WORKERS: ${OBV_WORKERS:-}
       OBV_REFERENCE_CACHE: "${OBV_REFERENCE_CACHE:-true}"
-    networks: [algorithms, metrics]
+    networks: [algorithms, metrics, tasks]
     read_only: true
     tmpfs:
       - /tmp:size=768m,mode=1777
@@ -167,11 +194,13 @@ services:
     restart: unless-stopped
 
 networks:
+  tasks: {internal: true}
   bimbase-egress: {}
   metrics: {internal: true}
   control: {internal: true}
   algorithms: {internal: true}
 volumes:
+  task-data:
   admin:
   etcd-data:
   metrics-data:
