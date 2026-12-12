@@ -2,6 +2,7 @@
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <opencv2/core/hal/intrin.hpp>
 #include <opencv2/core/utility.hpp>
 #include <yaml-cpp/yaml.h>
 
@@ -129,7 +130,7 @@ bool distinct(Pose first, Pose second, cv::Point2d pivot) {
 class PartialCorrelation {
 public:
     struct Workspace {
-        cv::Mat wall_spectrum, free_spectrum, combined, free_product;
+        cv::Mat wall_spectrum, free_spectrum, combined;
     };
 
     PartialCorrelation(const cv::Mat& wall, const cv::Mat& free, int pattern_side)
@@ -154,10 +155,7 @@ public:
         transform(free_pattern, work.free_spectrum);
         scores.create(output_size_, CV_32F);
         for (const auto& tile : tiles_) {
-            cv::mulSpectrums(tile.wall, work.wall_spectrum, work.combined, 0, true);
-            cv::mulSpectrums(tile.free, work.free_spectrum, work.free_product, 0, true);
-            // Linearity lets both weighted spectra share one inverse transform.
-            cv::addWeighted(work.combined, wall_weight, work.free_product, free_weight, 0, work.combined);
+            combine(tile, work, static_cast<float>(wall_weight), static_cast<float>(free_weight));
             cv::dft(work.combined, work.combined, cv::DFT_INVERSE | cv::DFT_SCALE, tile.output.height);
             work.combined(cv::Rect(0, 0, tile.output.width, tile.output.height)).copyTo(scores(tile.output));
         }
@@ -169,12 +167,59 @@ private:
         cv::Mat wall, free;
     };
 
+    // Real DFTs pack horizontal complex pairs starting at column 1. The DC
+    // and (for even widths) Nyquist columns are packed vertically instead.
+    static void combine(const Tile& tile, Workspace& work, float wall_weight, float free_weight) {
+        const int rows = tile.wall.rows, cols = tile.wall.cols;
+        work.combined.create(tile.wall.size(), CV_32F);
+        const auto scalar_pair = [&](int y, int x, int dy, int dx) {
+            const auto read = [&](const cv::Mat& matrix) {
+                return cv::Complexf(matrix.at<float>(y, x), matrix.at<float>(y + dy, x + dx));
+            };
+            const auto value = read(tile.wall) * read(work.wall_spectrum).conj() * wall_weight +
+                               read(tile.free) * read(work.free_spectrum).conj() * free_weight;
+            work.combined.at<float>(y, x) = value.re;
+            work.combined.at<float>(y + dy, x + dx) = value.im;
+        };
+        const auto vertical = [&](int x) {
+            const auto real_bin = [&](int y) {
+                work.combined.at<float>(y, x) =
+                    tile.wall.at<float>(y, x) * work.wall_spectrum.at<float>(y, x) * wall_weight +
+                    tile.free.at<float>(y, x) * work.free_spectrum.at<float>(y, x) * free_weight;
+            };
+            real_bin(0);
+            for (int y = 1; y + 1 < rows; y += 2) scalar_pair(y, x, 1, 0);
+            if (rows % 2 == 0) real_bin(rows - 1);
+        };
+        vertical(0);
+        if (cols % 2 == 0) vertical(cols - 1);
+
+        const auto ww = cv::v_setall_f32(wall_weight);
+        const auto fw = cv::v_setall_f32(free_weight);
+        for (int y = 0; y < rows; ++y) {
+            int x = 1;
+            for (; x + 7 < cols; x += 8) {
+                cv::v_float32x4 ar, ai, br, bi, cr, ci, dr, di;
+                cv::v_load_deinterleave(tile.wall.ptr<float>(y) + x, ar, ai);
+                cv::v_load_deinterleave(work.wall_spectrum.ptr<float>(y) + x, br, bi);
+                cv::v_load_deinterleave(tile.free.ptr<float>(y) + x, cr, ci);
+                cv::v_load_deinterleave(work.free_spectrum.ptr<float>(y) + x, dr, di);
+                const auto real = (ar * br + ai * bi) * ww + (cr * dr + ci * di) * fw;
+                const auto imag = (ai * br - ar * bi) * ww + (ci * dr - cr * di) * fw;
+                cv::v_store_interleave(work.combined.ptr<float>(y) + x, real, imag);
+            }
+            for (; x + 1 < cols; x += 2) scalar_pair(y, x, 0, 1);
+        }
+    }
+
     static int fft_side(int output_side, int pattern_side) {
-        constexpr int min_fft_side = 256, max_fft_side = 1024;
         const int halo = pattern_side - 1;
-        const int desired = cvRound(4.5 * pattern_side) + halo;
-        return cv::getOptimalDFTSize(std::min(output_side + halo,
-                                              std::clamp(desired, min_fft_side, max_fft_side)));
+        // Aim for three pattern widths of valid output per tile to limit cache pressure.
+        const int target = std::clamp(3 * pattern_side + halo, 256, 1024);
+        const int stride = cv::getOptimalDFTSize(target) - halo;
+        // Shrink the transform to fit the same tile count with less padding.
+        const int tiles = (output_side + stride - 1) / stride;
+        return cv::getOptimalDFTSize((output_side + tiles - 1) / tiles + halo);
     }
 
     cv::Mat spectrum(const cv::Mat& source) const {
@@ -335,7 +380,7 @@ double known_overlap(const std::vector<cv::Point2d>& points, const Grid& other, 
 template <typename Score>
 void refine_candidates(std::vector<Candidate>& candidates, cv::Point2d centre,
                        double tolerance, Score score) {
-    for (auto& c : candidates) {
+    const auto refine = [&](Candidate& c) {
         for (const double scale : {std::max(0.32, 2 * tolerance), std::max(0.18, 1.4 * tolerance), tolerance}) {
             c.score = score(c.pose, scale);
             const double xy = scale * 0.45;
@@ -362,7 +407,10 @@ void refine_candidates(std::vector<Candidate>& candidates, cv::Point2d centre,
                 }
             }
         }
-    }
+    };
+    cv::parallel_for_(cv::Range(0, static_cast<int>(candidates.size())), [&](const cv::Range& range) {
+        for (int i = range.start; i < range.end; ++i) refine(candidates[i]);
+    });
     std::sort(candidates.begin(), candidates.end(), [](auto a, auto b) { return a.score > b.score; });
 }
 
