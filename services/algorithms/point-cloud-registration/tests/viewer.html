@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>三层 · BIM 与现场点云复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#091522;color:#e1eaf3;font:14px system-ui;overflow:hidden}canvas{position:absolute;width:100vw;height:100vh;touch-action:none;cursor:grab}section{position:absolute;left:18px;top:18px;max-width:calc(100% - 36px);border:1px solid #324257;background:#112238ee;border-radius:14px;padding:18px;box-shadow:0 12px 32px #0003}h2{font-size:18px;margin:0 0 6px}span{color:#ffc66c}small{color:#aabed1}label{margin-right:12px}p{margin:13px 0}button,select{background:#233c55;border:0;border-radius:6px;color:white;padding:7px;cursor:pointer}input{vertical-align:middle;accent-color:#46acd7}footer{position:absolute;bottom:18px;left:18px;color:#afc5db;pointer-events:none}
+</style><canvas id="c"></canvas><section><h2>三层点云 · 候选位姿</h2><small>F3 / BIM 局部坐标 · 米　</small><span>需复核</span>
+<p><label style="color:#60b2ff"><input id="ref" type="checkbox" checked>BIM</label><label style="color:#ffa64b"><input id="mov" type="checkbox" checked>现场</label></p>
+<select id="band"><option value="8.8,12.92">隐藏顶板</option><option value="9.55,11.9">墙柱截面</option><option value="12.38,12.9">梁底截面</option><option value="-100,100">全部点</option></select>
+<button id="topview">俯视</button> <button id="reset">复位</button><p style="margin-bottom:0">点径 <input id="size" type="range" min="1" max="7" value="2"></p></section>
+<footer>拖动旋转　右键平移　滚轮缩放</footer>
+<script>
+const el=id=>document.getElementById(id),canvas=el('c'),g=canvas.getContext('webgl',{antialias:true});
+if(!g)throw Error("WebGL unavailable");
+const program=g.createProgram();
+function shader(kind,src){let s=g.createShader(kind);g.shaderSource(s,src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(program,s)}
+shader(g.VERTEX_SHADER,`attribute vec3 p;uniform vec2 scale,pan,cut;uniform float a,b,sz;
+void main(){vec3 q=p-vec3(22.,25.,11.);float x=cos(a)*q.x-sin(a)*q.y;float y=sin(a)*q.x+cos(a)*q.y;
+gl_Position=vec4(vec2(x,cos(b)*y+sin(b)*q.z)*scale+pan,(sin(b)*y-cos(b)*q.z)*.006,1.);
+if(p.z<cut.x||p.z>cut.y)gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=sz;}`);
+shader(g.FRAGMENT_SHADER,'precision mediump float; uniform vec3 rgb; void main(){gl_FragColor=vec4(rgb,1.);}');
+g.linkProgram(program);if(!g.getProgramParameter(program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(program));g.useProgram(program);
+const raw=atob('__DATA__'),data=new Uint8Array(raw.length);
+for(let i=0;i<raw.length;i++)data[i]=raw.charCodeAt(i);
+g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,data,g.STATIC_DRAW);
+const loc=g.getAttribLocation(program,'p');g.enableVertexAttribArray(loc);g.vertexAttribPointer(loc,3,g.FLOAT,false,16,0);
+const u=k=>g.getUniformLocation(program,k);g.enable(g.DEPTH_TEST);g.depthFunc(g.LEQUAL);g.clearColor(.035,.082,.133,1);
+let a,b,x,y,z,drag;
+function draw(){let w=canvas.width,h=canvas.height,s=Math.min(w,h)*z/50;
+g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);
+g.uniform2f(u('scale'),2*s/w,2*s/h);g.uniform2f(u('pan'),x,y);g.uniform1f(u('a'),a);g.uniform1f(u('b'),b);g.uniform2f(u('cut'),...el('band').value.split(',').map(Number));
+g.uniform1f(u('sz'),el('size').value*devicePixelRatio);
+if(el('ref').checked){g.uniform3f(u('rgb'),.19,.54,.94);g.drawArrays(g.POINTS,0,1142626)}
+if(el('mov').checked){g.uniform1f(u('sz'),(Number(el('size').value)+1)*devicePixelRatio);g.uniform3f(u('rgb'),1.,.54,.13);g.drawArrays(g.POINTS,1142626,142653)}}
+function reset(top){a=top?0:-.42;b=top?0:.76;x=innerWidth>920?.14:0;y=0;z=1;draw()}
+window.onresize=()=>{canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;g.viewport(0,0,canvas.width,canvas.height);draw()};
+canvas.oncontextmenu=e=>e.preventDefault();canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=e};canvas.onpointerup=canvas.onpointercancel=()=>drag=null;
+canvas.onpointermove=e=>{if(!drag)return;let dx=e.clientX-drag.clientX,dy=e.clientY-drag.clientY;drag=e;if(e.buttons===2||e.shiftKey){x+=dx*2/innerWidth;y-=dy*2/innerHeight}else{a+=dx*.006;b=Math.min(1.75,Math.max(-1.75,b+dy*.006))}draw()};
+canvas.onwheel=e=>{e.preventDefault();let old=z;z=Math.max(.25,Math.min(45,z*Math.exp(-e.deltaY*.001)));x+=(e.clientX*2/innerWidth-1-x)*(1-z/old);y+=(1-e.clientY*2/innerHeight-y)*(1-z/old);draw()};
+for(const id of ['ref','mov','band','size'])el(id).oninput=draw;
+el('topview').onclick=()=>reset(true);el('reset').onclick=()=>reset(false);reset(false);window.onresize();
+</script></html>

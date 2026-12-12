@@ -1,0 +1,78 @@
+# 叠加配置：Docker Compose 会自动与 compose.yaml 合并。
+# 放在这里而不是改 compose.yaml，是为了在源码更新/还原时保留本地部署差异。
+services:
+  # 原 compose.yaml 把 Grafana 硬编码为 127.0.0.1:3000，
+  # 但宿主 3000 已被 new-api 容器占用（0.0.0.0:3000），改用 3001。
+  grafana:
+    ports: !override
+      - "${OBV_GRAFANA_BIND:-127.0.0.1}:${OBV_GRAFANA_PORT:-3001}:3000"
+    environment:
+      # 界面语言：简体中文（镜像内置 zh-Hans / zh-Hant 语言包）。
+      GF_USERS_DEFAULT_LANGUAGE: "${OBV_GRAFANA_LANG:-zh-Hans}"
+  sync:
+    environment:
+      OBV_JWT_ONLY: "1"
+
+  # Caddy only listens inside Docker. frpc publishes the public port.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      gateway: {condition: service_healthy}
+      sync: {condition: service_completed_successfully}
+    # 公网入口走 frp 隧道（外网 8443 → frpc → caddy:443），因此不向宿主发布端口。
+    networks: [default]
+    environment:
+      # Caddyfile 通过 {$OBV_PUBLIC_DOMAIN} 读取
+      OBV_PUBLIC_DOMAIN: "${OBV_PUBLIC_DOMAIN:?set OBV_PUBLIC_DOMAIN}"
+    volumes:
+      - ./local/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # 只挂载证书目录，避免把 api-keys / jwt-key 暴露给代理容器
+      - ./secrets/tls:/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+
+  # 内网穿透：把内网 Caddy 的 8443 转发到公网服务器的 8443（方案 B）
+  frpc:
+    image: fatedier/frpc:v0.61.1
+    restart: unless-stopped
+    depends_on:
+      caddy: {condition: service_started}
+    environment:
+      OBV_FRP_SERVER: "${OBV_FRP_SERVER:?set OBV_FRP_SERVER}"
+      OBV_FRP_PORT: "${OBV_FRP_PORT:-7001}"
+      OBV_FRP_TOKEN: "${OBV_FRP_TOKEN:?set OBV_FRP_TOKEN}"
+      OBV_FRP_REMOTE_PORT: "${OBV_FRP_REMOTE_PORT:-8443}"
+    networks: [default]
+    volumes:
+      - ./local/frp/frpc.toml:/etc/frp/frpc.toml:ro
+    # 镜像默认会找 ./frpc.ini，必须显式指定我们的 TOML
+    command: ["-c", "/etc/frp/frpc.toml"]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  # 公网入口看门狗（Rust）：探测隧道是否断开、证书是否将到期
+  tunnel-watch:
+    build: ./local/watchdog-rust
+    image: obv-tunnel-watch:local
+    restart: unless-stopped
+    depends_on:
+      caddy: {condition: service_started}
+    environment:
+      OBV_WATCH_URL: "${OBV_WATCH_URL:-https://${OBV_PUBLIC_DOMAIN}:${OBV_FRP_REMOTE_PORT:-8443}/health}"
+      OBV_WATCH_INTERVAL: "${OBV_WATCH_INTERVAL:-60}"
+      OBV_WATCH_THRESHOLD: "${OBV_WATCH_THRESHOLD:-3}"
+      OBV_WATCH_CERT_DAYS: "${OBV_WATCH_CERT_DAYS:-14}"
+      OBV_ALERT_WEBHOOK: "${OBV_ALERT_WEBHOOK:-}"
+    networks: [default]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  caddy-data:
+  caddy-config:

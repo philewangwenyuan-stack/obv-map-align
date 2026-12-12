@@ -18,7 +18,7 @@ scrape_configs:
   - job_name: health
     metrics_path: /probe
     static_configs:
-      - targets: ["http://gateway:9080/health", "http://gateway:9080/api/map-align/health", "http://map-align:8765/health"]
+      - targets: ["http://gateway:9080/api/point-cloud-registration/health", "http://gateway:9080/api/obv-pcd/health", "http://gateway:9080/health", "http://gateway:9080/api/map-align/health", "http://map-align:8765/health"]
         labels: {module: health}
       - targets:
           - http://gateway:9080/v1/align

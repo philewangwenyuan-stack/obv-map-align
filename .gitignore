@@ -8,3 +8,14 @@ digital-jwt-key.*
 /.env
 __pycache__/
 *.pyc
+/outputs/obv-pcd/
+/outputs/point-cloud-registration/
+
+/obv-map-align/
+/obv-map-align.zip
+/.migration-backup/
+.env.*
+!.env.example
+*.pem
+*.key
+**/target/

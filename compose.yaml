@@ -71,6 +71,35 @@ services:
     depends_on:
       gateway: {condition: service_healthy}
     restart: "on-failure:3"
+  point-cloud-registration:
+    build: ./services/algorithms/point-cloud-registration
+    image: obv-registration:platform
+    restart: unless-stopped
+    networks: [algorithms]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: "${PCD_MEMORY_LIMIT:-4g}"
+    pids_limit: 192
+    environment:
+      PCD_WORKERS: "${PCD_WORKERS:-1}"
+      PCD_THREADS: "${PCD_THREADS:-8}"
+    tmpfs:
+      - /tmp:size=1536m,mode=1777
+  obv-pcd:
+    build: ./services/algorithms/obv-pcd
+    image: obv-pcd:platform
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 32
+    networks: [algorithms, bimbase-egress]
+    environment:
+      BIMBASE_URL: "${BIMBASE_URL:-}"
   map-align:
     build: ./services/algorithms/map-align
     image: obv-map-align:platform
@@ -138,6 +167,7 @@ services:
     restart: unless-stopped
 
 networks:
+  bimbase-egress: {}
   metrics: {internal: true}
   control: {internal: true}
   algorithms: {internal: true}

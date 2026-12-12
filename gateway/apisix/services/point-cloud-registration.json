@@ -1,0 +1,34 @@
+{
+  "name": "point-cloud-registration",
+  "target": "point-cloud-registration:8080",
+  "routes": [
+    {
+      "id": "align",
+      "methods": [
+        "POST"
+      ],
+      "paths": [
+        "/v1/align"
+      ]
+    },
+    {
+      "id": "jobs",
+      "methods": [
+        "GET"
+      ],
+      "paths": [
+        "/v1/jobs/:id",
+        "/v1/jobs/:id/files/:name"
+      ]
+    }
+  ],
+  "health": "/health",
+  "clients": [
+    "*"
+  ],
+  "rate": 4,
+  "burst": 8,
+  "concurrency": 8,
+  "timeout": 165,
+  "digital_jwt": true
+}

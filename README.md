@@ -1,3 +1,26 @@
+# 系统架构
+obv-algorithm-platform/
+├── gateway/                 # API 网关
+│   └── apisix/
+│       ├── services/        # 服务注册清单
+│       ├── config.yaml
+│       ├── obv_jwt.lua
+│       └── sync.py
+├── services/
+│   └── algorithms/
+│       └── map-align/       # 地图配准微服务
+├── monitoring/
+│   ├── grafana/             # 可视化仪表盘
+│   ├── prometheus/          # 指标采集
+│   └── blackbox/            # 主动健康探测
+├── examples/                # 新服务接入示例
+├── secrets/                 # 独立密钥管理
+├── tests/                   # 自动化验证
+├── docs/                    # 平台文档
+├── compose.yaml
+├── compose.jwt.yaml
+└── README.md
+
 # 高精数字地图算法服务平台
 
 Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端限流计数。首个服务为 Rust HTTP + C++20 地图配准。服务独立构建，通过内部网络接入网关。
@@ -6,7 +29,11 @@ Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端�
 
 升级时沿用原项目目录、Compose 项目名、命名卷和 secrets。服务源码现位于 services/algorithms/map-align。先备份 etcd 和配置，按原部署保留 JWT 覆盖文件。更新后重建服务并重启 gateway，确认 sync 成功。监控仍通过 monitoring profile 显式开启。
 
-## 快速启动
+## 服务器部署
+
+见 [迁移和验收](deploy/README.md)。服务还包括 [点云转换](services/algorithms/obv-pcd/README.md) 和 [点云配准](services/algorithms/point-cloud-registration/README.md)。
+
+## 仅本机开发（独立环境，API Key）
 
 在 Linux 或 WSL 的平台根目录运行，使用 Docker Compose v2。已有旧版 `secrets/api-keys` 时直接复用该文件。默认宿主端口为 127.0.0.1:8765，切换前先释放旧端口，或用 `OBV_PORT=18765` 做并行验收。
 
@@ -16,8 +43,8 @@ if [ ! -f secrets/api-keys ]; then
   (umask 077; printf 'obv-backend %s\n' "$(openssl rand -hex 32)" > secrets/api-keys)
 fi
 export OBV_API_KEY="$(awk 'NR==1 {print $2}' secrets/api-keys)"
-docker compose up -d --build
-docker compose logs sync
+docker compose -f compose.yaml up -d --build
+docker compose -f compose.yaml logs sync
 curl --fail --retry 15 --retry-all-errors --retry-delay 2 http://127.0.0.1:8765/health
 ```
 
@@ -25,7 +52,7 @@ curl --fail --retry 15 --retry-all-errors --retry-delay 2 http://127.0.0.1:8765/
 
 ## 数字平台统一登录
 
-通过 [JWT 部署与 Postman 调用](docs/digital-jwt.md) 启用 HS256 Bearer Token。默认部署使用 API Key。
+通过 [JWT 部署与 Postman 调用](docs/digital-jwt.md) 启用 HS256 Bearer Token。服务器组合配置仅接受 Bearer Token。下方 API Key 示例只适用于单独使用 compose.yaml 的本机开发环境。
 
 ## 调用地图配准
 
@@ -60,3 +87,20 @@ python3 tests/verify_routes.py align-request.original-pgm.json
 ```
 
 密钥轮换、监控、服务扩展及部署边界详见 [平台运维](docs/operations.md)。
+
+## 本部署（公网 HTTPS + frp 隧道）
+
+当前环境为「内网主机 + 公网服务器 + 出站隧道」形态：内网出口位于 CGNAT 之后，无法做端口映射，因此由内网主动连接公网服务器的 frps，公网流量经隧道回到内网 Caddy 终结 TLS。
+
+**入口**
+
+| 项 | 值 |
+|---|---|
+| 公网 API | `https://<域名>:<OBV_PUBLIC_PORT>/api/map-align/v1/align`（本环境 8443） |
+| 鉴权 | 仅 JWT：`Authorization: Bearer <数字平台 Access Token>` |
+| 局域网网关 | `http://<内网IP>:8765`（`OBV_PORT`，明文，仅供内网） |
+| Grafana | `http://<内网IP>:3001`（`OBV_GRAFANA_PORT`，中文界面） |
+
+> 公网端口用 **8443** 而非 443：现场出口对 443 上的 TLS 有策略性干扰（明文可通、TLS 被 RST），8443 实测正常。判定方法与换端口步骤见部署手册第 8 章。
+
+部署步骤与验收见 [迁移说明](deploy/README.md)。

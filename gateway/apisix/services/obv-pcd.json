@@ -1,0 +1,16 @@
+{
+  "name": "obv-pcd",
+  "target": "obv-pcd:8080",
+  "paths": [
+    "/v1/convert"
+  ],
+  "health": "/health",
+  "clients": [
+    "*"
+  ],
+  "rate": 1,
+  "burst": 2,
+  "concurrency": 1,
+  "timeout": 135,
+  "digital_jwt": true
+}

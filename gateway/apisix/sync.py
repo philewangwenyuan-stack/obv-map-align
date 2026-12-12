@@ -46,6 +46,9 @@ def load_clients():
     return clients
 
 
+JWT_ONLY = os.environ.get("OBV_JWT_ONLY") == "1"
+
+
 def jwt_enabled(service):
     return os.environ.get("OBV_DIGITAL_JWT") == "1" and service.get("digital_jwt") is True
 
@@ -90,6 +93,8 @@ def endpoints(service):
 
 def validate_routes(service, routes):
     seen = set()
+    if JWT_ONLY and not jwt_enabled(service):
+        raise ValueError("JWT-only requires JWT support for every service")
     health = service["health"]
     if not re.fullmatch(r"/[A-Za-z0-9_/-]+", health):
         raise ValueError("Expected a static health path")
@@ -99,7 +104,7 @@ def validate_routes(service, routes):
             raise ValueError("Unsupported methods")
         if endpoint.get("websocket", False) and methods != ["GET"]:
             raise ValueError("WebSocket requires GET")
-        if not endpoint["paths"] or len(uid) > 60 or uid in routes or uid.endswith("-jwt"):
+        if not endpoint["paths"] or len(uid) > 60 or uid in routes or uid + '-jwt' in routes or uid.endswith("-jwt"):
             raise ValueError("Missing paths, duplicate or oversized route ID")
         for path in endpoint["paths"]:
             if not re.fullmatch(r"(?:/(?:[a-zA-Z0-9_.-]+|:[a-zA-Z][a-zA-Z0-9_]*))+", path) or any(
@@ -111,7 +116,8 @@ def validate_routes(service, routes):
                 if key in seen:
                     raise ValueError("Duplicate method and path")
                 seen.add(key)
-        routes.add(uid)
+        if not JWT_ONLY:
+            routes.add(uid)
         if jwt_enabled(service):
             routes.add(uid + "-jwt")
 
@@ -142,12 +148,14 @@ def configure_route(service, allowed, upstream, prefix, uid, endpoint):
             "prometheus": {},
         },
     }
-    request("PUT", "routes/" + uid, route)
+    if not JWT_ONLY:
+        request("PUT", "routes/" + uid, route)
     if jwt_enabled(service):
         # Match Authorization before the API-key route, including mixed credentials.
         route["name"] += "-jwt"
         route["priority"] = 100
-        route["vars"] = [["http_authorization", "~~", ".+"]]
+        if not JWT_ONLY:
+            route["vars"] = [["http_authorization", "~~", ".+"]]
         plugins = route["plugins"]
         del plugins["key-auth"], plugins["consumer-restriction"]
         plugins["serverless-pre-function"] = {

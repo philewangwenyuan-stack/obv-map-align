@@ -1,0 +1,91 @@
+{
+  "info": {
+    "name": "高精数字地图 · OBV 转 PCD",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://algo.4digitalcenter.cloud"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{platform_jwt}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Viewing 查询结果",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/api/obv-pcd/v1/convert",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"access_token\": \"{{bimbase_access_token}}\",\n  \"viewing\": {\n    \"status\": \"success\",\n    \"urn\": \"urn:bimbox.object:translation_result_v2/QnpMM4LHqef2RhnoBoby0B\",\n    \"children\": [\n      {\n        \"type\": \"folder\",\n        \"children\": [\n          {\n            \"type\": \"geometry\",\n            \"role\": \"3d\",\n            \"children\": [\n              {\n                \"type\": \"resource\",\n                \"role\": \"graphics\",\n                \"urn\": \"$file$/b7e0c049-13ba-558e-be27-d3d17550e23b/manifest.json\"\n              }\n            ]\n          }\n        ]\n      }\n    ]\n  },\n  \"resolution_m\": 0.05\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "完整 manifest URN",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/api/obv-pcd/v1/convert",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"access_token\": \"{{bimbase_access_token}}\",\n  \"manifest_urn\": \"urn:bimbox.object:translation_result_v2/QnpMM4LHqef2RhnoBoby0B/b7e0c049-13ba-558e-be27-d3d17550e23b/manifest.json\",\n  \"resolution_m\": 0.05\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "本地 LOD ZIP",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/api/obv-pcd/v1/convert",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "file",
+              "type": "file",
+              "src": []
+            },
+            {
+              "key": "resolution_m",
+              "type": "text",
+              "value": "0.05"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

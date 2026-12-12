@@ -1,0 +1,27 @@
+# frpc (internal side): forward the internal Caddy HTTPS port to the public server.
+# Variables are injected by docker compose (see .env); frp renders them as Go templates.
+serverAddr = "{{ .Envs.OBV_FRP_SERVER }}"
+serverPort = {{ .Envs.OBV_FRP_PORT }}
+# Do not exit when the public server is not reachable yet.
+loginFailExit = false
+
+auth.method = "token"
+auth.token = "{{ .Envs.OBV_FRP_TOKEN }}"
+
+log.to = "console"
+log.level = "info"
+
+[transport]
+# Shorten heartbeat so a silently dead link is detected in ~30s instead of ~90s.
+heartbeatInterval = 10
+heartbeatTimeout = 30
+tcpMuxKeepaliveInterval = 10
+
+# 公网端口由 .env 的 OBV_FRP_REMOTE_PORT 决定（本环境用 8443：
+# 现场出口对 443 上的 TLS 有策略性干扰，8443 实测正常）。
+[[proxies]]
+name = "obv-https"
+type = "tcp"
+localIP = "caddy"
+localPort = 443
+remotePort = {{ .Envs.OBV_FRP_REMOTE_PORT }}

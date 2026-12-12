@@ -1,0 +1,19 @@
+# frps (public server side). Deploy this file to /etc/frp/frps.toml on the server.
+bindPort = 7001
+
+auth.method = "token"
+auth.token = "{{ .Envs.OBV_FRP_TOKEN }}"
+
+# Only allow the ports this deployment needs, so the server cannot be
+# abused as a generic relay.
+# 8443 is the production entrance. 443 is kept only for environments whose
+# egress does not interfere with TLS on 443; remove it if unused.
+allowPorts = [{ single = 8443 }, { single = 443 }]
+
+# 重要：本文件必须保存为 UTF-8 无 BOM。带 BOM 时 frps 会按 YAML 解析整份
+# 文件并报 "cannot unmarshal string into Go value of type v1.ServerConfig"。
+# Windows 上用以下方式写入：
+#   [IO.File]::WriteAllText('C:\frp\frps.toml', $cfg, (New-Object Text.UTF8Encoding($false)))
+
+log.to = "console"
+log.level = "info"
