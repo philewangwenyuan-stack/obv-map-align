@@ -13,26 +13,11 @@ docker compose run --rm --no-deps sync
 docker compose logs --tail 100 gateway
 ```
 
-APISIX 通过 Redis 对每个调用方实施每秒 2 次、突发 4 次的限流。地图配准所有路径共用一条业务路由，每个网关实例最多 16 个并发业务请求。网关另按来源 IP 对 POST 请求限制每秒 10 次、突发 20 次。超限返回 429，客户端应退避。上游有反向代理时来源 IP 为该代理。审计日志包含请求 ID、来源、调用方、请求路径、状态、耗时、请求大小、缓存与业务结果，保留 5 份 10 MiB 的 Docker 日志。查询串和请求正文不写入访问审计。网关基础配置变更后运行 `docker compose up -d --force-recreate gateway sync`。
+APISIX 通过 Redis 对每个调用方实施每秒 2 次、突发 4 次的限流。地图配准的同一种认证方式下所有业务路径共用一条路由，每个网关实例最多 16 个并发业务请求。网关另按来源 IP 对 POST 请求限制每秒 10 次、突发 20 次。超限返回 429，客户端应退避。上游有反向代理时来源 IP 为该代理。审计日志包含请求 ID、来源、调用方、请求路径、状态、耗时、请求大小、缓存与业务结果，保留 5 份 10 MiB 的 Docker 日志。查询串和请求正文不写入访问审计。网关基础配置变更后运行 `docker compose up -d --force-recreate gateway sync`。
 
-## 接入下一个算法
+## 扩展服务和监控
 
-1. 在 services 下加入服务、独立 Dockerfile 和接口说明，配置内部健康检查。
-2. 在 compose.yaml 中将服务连接到 algorithms 网络，仅使用内部端口。按服务独立设置超时、CPU、并发和内存。
-3. 复制 gateway/apisix/services/map-align.json，设置唯一 name、target、paths、health、clients、rate、burst、concurrency、timeout。name 使用小写字母起始，可含数字和连字符，避免 -health 后缀。新服务设置 legacy 为 false。paths 仅填具体 POST 路径，health 为 GET 路径。
-4. 运行 `docker compose up -d --build 服务名` 和 `docker compose run --rm --no-deps sync`。网关把 /api/服务名 下的接口转发到服务内部路径。检查有权限、无权限、异常输入和限流场景。
-
-## 可选监控
-
-在 Linux 上为 Grafana 容器用户准备独立密码。首次启动时执行，已有密码文件时直接复用。也可通过 OBV_GRAFANA_PASSWORD_PATH 指定该容器用户可读的文件。
-
-```sh
-(umask 077; set -C; openssl rand -hex 32 > secrets/grafana-password)
-sudo chown 472 secrets/grafana-password
-docker compose --profile monitoring up -d
-```
-
-本机打开 http://127.0.0.1:3000，使用 admin 和首次初始化密码登录。在 Explore 选择 OBV Prometheus，查询 `up{job="apisix"}` 或 `sum by (route,code) (rate(apisix_http_status[5m]))`。Prometheus 通过 metrics 网络抓取 APISIX 的 9091 端口。
+参照 [服务接入](onboarding.md) 注册路由并验证权限。参照 [可视化监控](monitoring.md) 开启主动探测与四套预置仪表盘。升级或同步时保留原有 COMPOSE_FILE 配置。
 
 ## 部署边界
 

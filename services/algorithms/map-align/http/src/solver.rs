@@ -355,6 +355,7 @@ impl Pool {
         } else {
             Worker::start(&self.binary).map_err(ApiError::internal)?
         };
+        let timer = crate::metrics::solving();
         let reply = timeout(Duration::from_secs(120), worker.exchange(&job))
             .await
             .map_err(|_| {
@@ -364,6 +365,7 @@ impl Pool {
                 )
             })?
             .map_err(ApiError::internal)?;
+        drop(timer);
         let (status, detail) = reply
             .trim_end()
             .split_once(' ')

@@ -1,0 +1,46 @@
+{
+  "name": "jobs",
+  "target": "jobs:8080",
+  "health": "/health",
+  "clients": [
+    "*"
+  ],
+  "rate": 10,
+  "burst": 10,
+  "concurrency": 8,
+  "timeout": 120,
+  "digital_jwt": true,
+  "routes": [
+    {
+      "id": "collection",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "paths": [
+        "/v1/jobs"
+      ]
+    },
+    {
+      "id": "item",
+      "methods": [
+        "GET",
+        "PUT",
+        "DELETE"
+      ],
+      "paths": [
+        "/v1/jobs/:id"
+      ]
+    },
+    {
+      "id": "events",
+      "methods": [
+        "GET"
+      ],
+      "paths": [
+        "/v1/jobs/:id/events"
+      ],
+      "websocket": true
+    }
+  ]
+}

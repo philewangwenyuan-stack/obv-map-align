@@ -4,9 +4,9 @@
 
 ## APISIX 网关和鉴权
 
-[平台部署与新旧路径](../../../README.md) · [限流、密钥轮换和审计](../../../docs/operations.md)
+[平台部署与新旧路径](../../../../README.md) · [限流、密钥轮换和审计](../../../../docs/operations.md)
 
-平台地址为 `http://127.0.0.1:8765/api/map-align`，兼容地址为 `http://127.0.0.1:8765`。下文的 /v1/place、/v1/align、/v2/align 和 /health 均可相对以上两个地址调用。POST 请求默认携带 X-API-Key，启用 [数字平台 JWT](../../../docs/digital-jwt.md) 后也可单独发送 Authorization Bearer Token，健康检查免认证。使用请求头传密钥。调用 Postman 时填写 Header，勿在 URL 中追加参数。通过响应头 X-Request-ID 关联访问审计。
+平台地址为 `http://127.0.0.1:8765/api/map-align`，兼容地址为 `http://127.0.0.1:8765`。下文的 /v1/place、/v1/align、/v2/align 和 /health 均可相对以上两个地址调用。POST 请求默认携带 X-API-Key，启用 [数字平台 JWT](../../../../docs/digital-jwt.md) 后也可单独发送 Authorization Bearer Token，健康检查免认证。使用请求头传密钥。调用 Postman 时填写 Header，勿在 URL 中追加参数。通过响应头 X-Request-ID 关联访问审计。
 
 网关鉴权失败返回 401，调用方无算法权限返回 403，超出并发或速率限制返回 429。网关错误体可能包含 message 或 error_msg，服务错误体使用 error。业务成功响应及位姿单位与原接口一致。
 
@@ -193,7 +193,7 @@ $request = @{
   moving = Read-ObvMap "$download/09b87423-c1f6-c9bf-1542-3a2541845ca8.pgm" "$download/b6c89405-44da-a010-7cb2-3a2541845da2.yaml"
   reference_grid_pose_in_obv = $origin
   moving_grid_pose_in_obv = $origin
-  config_yaml = [IO.File]::ReadAllText("$root/obv-algorithm-platform/services/map-align/config/alignment.yaml")
+  config_yaml = [IO.File]::ReadAllText("$root/obv-algorithm-platform/services/algorithms/map-align/config/alignment.yaml")
 }
 $body = [Text.Encoding]::UTF8.GetBytes(($request | ConvertTo-Json -Depth 8 -Compress))
 $result = Invoke-RestMethod 'http://127.0.0.1:8765/v1/align' -Method Post `

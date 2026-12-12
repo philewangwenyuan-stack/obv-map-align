@@ -1,8 +1,8 @@
 # 地图配准服务
 
-[平台部署](../../README.md) · [HTTP 接口](docs/API.md) · [命令行](docs/CLI.md)
+[平台部署](../../../README.md) · [HTTP 接口](docs/API.md) · [命令行](docs/CLI.md)
 
-以下命令在 services/map-align 中执行。直接运行 Rust 只用于内部调试，对外接入由平台 APISIX 统一鉴权。
+以下命令在 services/algorithms/map-align 中执行。直接运行 Rust 只用于内部调试，对外接入由平台 APISIX 统一鉴权。
 
 ## 本地构建
 

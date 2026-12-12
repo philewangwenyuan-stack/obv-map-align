@@ -28,7 +28,7 @@ Linux 和 WSL 的 COMPOSE_FILE 用冒号分隔。后续更新和同步继续使�
 
 ## Postman
 
-在 Authorization 中选择 Bearer Token，填数字平台登录返回的 Access Token 原文。删除 X-API-Key。对 /api/map-align/v2/align 继续使用 [文件上传参数](../services/map-align/docs/API.md)。例如请求头如下。
+在 Authorization 中选择 Bearer Token，填数字平台登录返回的 Access Token 原文。删除 X-API-Key。对 /api/map-align/v2/align 继续使用 [文件上传参数](../services/algorithms/map-align/docs/API.md)。例如请求头如下。
 
 ```http
 Authorization: Bearer <access_token>

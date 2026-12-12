@@ -72,7 +72,7 @@ services:
       gateway: {condition: service_healthy}
     restart: "on-failure:3"
   map-align:
-    build: ./services/map-align
+    build: ./services/algorithms/map-align
     image: obv-map-align:platform
     init: true
     restart: unless-stopped
@@ -80,17 +80,44 @@ services:
       OBV_SOLVER_THREADS: "${OBV_SOLVER_THREADS:-8}"
       OBV_WORKERS: "${OBV_WORKERS:-1}"
       OBV_REFERENCE_CACHE: "${OBV_REFERENCE_CACHE:-true}"
-    networks: [algorithms]
+    networks: [algorithms, metrics]
     read_only: true
     tmpfs:
       - /tmp:size=768m,mode=1777
 
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0
+    profiles: [monitoring]
+    networks: [metrics]
+    command: ["--config.file=/etc/blackbox.yml"]
+    volumes: ["./monitoring/blackbox/config.yml:/etc/blackbox.yml:ro"]
+    restart: unless-stopped
+  node:
+    image: prom/node-exporter:v1.9.1
+    profiles: [monitoring]
+    networks: [metrics]
+    command: ["--path.procfs=/host/proc", "--path.sysfs=/host/sys", "--path.rootfs=/host/root", "--collector.netdev.device-exclude=^(veth.*|br-.*|lo)$"]
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+    restart: unless-stopped
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    profiles: [monitoring]
+    networks: [metrics]
+    cgroup: host
+    command: ["--housekeeping_interval=10s", "--store_container_labels=false", "--disable_metrics=disk,diskIO"]
+    volumes:
+      - /sys:/sys:ro
+      - /proc:/rootfs/proc:ro
+    restart: unless-stopped
   prometheus:
     image: prom/prometheus:v3.5.0
     profiles: [monitoring]
     networks: [metrics]
     volumes:
-      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - metrics-data:/prometheus
     restart: unless-stopped
   grafana:
@@ -100,12 +127,14 @@ services:
     ports: ["127.0.0.1:3000:3000"]
     environment:
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/overview.json
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
     secrets: [grafana_password]
     volumes:
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
-      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
     restart: unless-stopped
 
 networks:

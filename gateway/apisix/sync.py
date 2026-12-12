@@ -63,12 +63,73 @@ def configure(service, clients):
         "retries": 0, "timeout": {"connect": 5, "send": 60, "read": service["timeout"]},
     })
     prefix = "/api/" + name
-    paths = [prefix + path for path in service["paths"]]
+    for uid, endpoint in endpoints(service):
+        configure_route(service, allowed, upstream, prefix, uid, endpoint)
+    health = service["health"]
+    uris = [prefix + health]
     if service.get("legacy"):
-        paths.extend(service["paths"])
+        uris.append(health)
+    request("PUT", "routes/" + upstream + "-health", {
+        "name": upstream + "-health", "uris": uris, "methods": ["GET"],
+        "upstream_id": upstream, "plugins": {"proxy-rewrite": {"uri": health, "headers": {"remove": ["Authorization", "X-API-Key", "X-User-Id", "X-Tenant-Id"]}}},
+    })
+
+
+def endpoints(service):
+    # Existing POST-only manifests keep their route IDs and shared quotas.
+    if "routes" not in service:
+        yield "obv-" + service["name"], {"methods": ["POST"], "paths": service["paths"]}
+        return
+    if not service["routes"] or "paths" in service:
+        raise ValueError("Specify either paths or a nonempty routes list")
+    for endpoint in service["routes"]:
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,20}", endpoint["id"]):
+            raise ValueError("Invalid route ID")
+        yield "obv-" + service["name"] + "_" + endpoint["id"], endpoint
+
+
+def validate_routes(service, routes):
+    seen = set()
+    health = service["health"]
+    if not re.fullmatch(r"/[A-Za-z0-9_/-]+", health):
+        raise ValueError("Expected a static health path")
+    for uid, endpoint in endpoints(service):
+        methods = endpoint["methods"]
+        if not methods or not isinstance(methods, list) or set(methods) - {"GET", "POST", "PUT", "DELETE"}:
+            raise ValueError("Unsupported methods")
+        if endpoint.get("websocket", False) and methods != ["GET"]:
+            raise ValueError("WebSocket requires GET")
+        if not endpoint["paths"] or len(uid) > 60 or uid in routes or uid.endswith("-jwt"):
+            raise ValueError("Missing paths, duplicate or oversized route ID")
+        for path in endpoint["paths"]:
+            if not re.fullmatch(r"(?:/(?:[a-zA-Z0-9_.-]+|:[a-zA-Z][a-zA-Z0-9_]*))+", path) or any(
+                part in (".", "..") for part in path.split("/")
+            ) or path in (health, "/metrics"):
+                raise ValueError("Invalid or reserved path")
+            for method in methods:
+                key = method, re.sub(r":[^/]+", ":", path)
+                if key in seen:
+                    raise ValueError("Duplicate method and path")
+                seen.add(key)
+        routes.add(uid)
+        if jwt_enabled(service):
+            routes.add(uid + "-jwt")
+
+
+def configure_route(service, allowed, upstream, prefix, uid, endpoint):
+    paths = [prefix + path for path in endpoint["paths"]]
+    if service.get("legacy"):
+        paths.extend(endpoint["paths"])
+    annotate = ("return function(conf,ctx) "
+                "ctx.var.obv_api=ctx.var.request_method .. ' ' .. (ctx.curr_req_matched._path or ctx.route_id); ")
     route = {
-        "name": upstream, "uris": paths, "methods": ["POST"], "upstream_id": upstream,
+        "name": uid, "uris": paths, "methods": endpoint["methods"],
+        "enable_websocket": endpoint.get("websocket", False), "upstream_id": upstream,
         "plugins": {
+            "serverless-pre-function": {
+                "phase": "rewrite",
+                "functions": [annotate + "if not ctx.var.http_x_api_key then return 401, {message='Missing API key'} end end"],
+            },
             "key-auth": {"header": "X-API-Key", "hide_credentials": True},
             "consumer-restriction": {"whitelist": allowed},
             "proxy-rewrite": {"regex_uri": ["^" + prefix + "(/.*)$", "$1"],
@@ -81,7 +142,7 @@ def configure(service, clients):
             "prometheus": {},
         },
     }
-    request("PUT", "routes/" + upstream, route)
+    request("PUT", "routes/" + uid, route)
     if jwt_enabled(service):
         # Match Authorization before the API-key route, including mixed credentials.
         route["name"] += "-jwt"
@@ -91,24 +152,16 @@ def configure(service, clients):
         del plugins["key-auth"], plugins["consumer-restriction"]
         plugins["serverless-pre-function"] = {
             "phase": "rewrite",
-            "functions": ["return function(conf, ctx) return require('apisix.obv_jwt').authenticate(ctx) end"],
+            "functions": [annotate + "return require('apisix.obv_jwt').authenticate(ctx) end"],
         }
         plugins["proxy-rewrite"]["headers"]["remove"] = ["Authorization", "X-Tenant-Id"]
-        request("PUT", "routes/" + upstream + "-jwt", route)
-    health = service["health"]
-    uris = [prefix + health]
-    if service.get("legacy"):
-        uris.append(health)
-    request("PUT", "routes/" + upstream + "-health", {
-        "name": upstream + "-health", "uris": uris, "methods": ["GET"],
-        "upstream_id": upstream, "plugins": {"proxy-rewrite": {"uri": health}},
-    })
-
+        request("PUT", "routes/" + uid + "-jwt", route)
 
 def reconcile():
     clients = load_clients()
     services = [json.loads(path.read_text()) for path in sorted((ROOT / "services").glob("*.json"))]
     names = set()
+    routes = set()
     for service in services:
         name = service["name"]
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,48}", name) or name in names or name.endswith(("-health", "-jwt")):
@@ -116,6 +169,7 @@ def reconcile():
         if service.get("legacy") and name != "map-align":
             raise ValueError("Only map-align owns the existing root paths")
         names.add(name)
+        validate_routes(service, routes)
     if "map-align" not in names:
         raise ValueError("Missing map-align configuration")
     for attempt in range(60):
@@ -142,8 +196,7 @@ def reconcile():
         configure(service, clients)
     # Retire only this platform's managed routes before removing upstreams.
     active = {"obv-" + name for name in names}
-    routes = active | {uid + "-health" for uid in active}
-    routes.update("obv-" + s["name"] + "-jwt" for s in services if jwt_enabled(s))
+    routes.update(uid + "-health" for uid in active)
     for kind, keep in [("routes", routes), ("upstreams", active)]:
         for item in request("GET", kind)["list"]:
             uid = item["key"].rsplit("/", 1)[-1]

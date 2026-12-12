@@ -1,4 +1,6 @@
 apisix:
+  router:
+    http: radixtree_uri_with_parameter
   node_listen: 9080
   enable_admin: true
   enable_control: false
@@ -34,6 +36,10 @@ nginx_config:
     access_log_format: >-
       {"time":"$time_iso8601","id":"$request_id","ip":"$remote_addr","client":"$audit_user","method":"$request_method","route":"$audit_route","status":$status,"seconds":$request_time,"bytes":$request_length,"cache":"$upstream_http_x_obv_reference_cache","result":"$upstream_http_x_obv_result"}
   http_configuration_snippet: |
+    map $http_user_agent $probe_flag {
+        "OBV-Route-Probe" 1;
+        default 0;
+    }
     map $request_uri $audit_route {
         ~^([^?]+) $1;
         default "";
@@ -57,9 +63,19 @@ nginx_config:
     add_header X-Request-ID $request_id always;
     limit_req zone=addresses burst=20 nodelay;
     limit_req_status 429;
-    if ($args != "") { return 400; }
+    if ($arg_apikey != "") { return 400; }
+    if ($arg_access_token != "") { return 400; }
 plugin_attr:
   prometheus:
+    metrics:
+      http_status:
+        extra_labels:
+          - api: $obv_api
+          - synthetic: $probe_flag
+      http_latency:
+        extra_labels:
+          - api: $obv_api
+          - synthetic: $probe_flag
     export_addr:
       ip: 0.0.0.0
       port: 9091

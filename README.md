@@ -1,6 +1,10 @@
-# OBV 多算法平台
+# 高精数字地图算法服务平台
 
 Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端限流计数。首个服务为 Rust HTTP + C++20 地图配准。服务独立构建，通过内部网络接入网关。
+
+[接入 HTTP 和 WebSocket](docs/onboarding.md) · [开启可视化监控](docs/monitoring.md) · [数字平台鉴权](docs/digital-jwt.md)
+
+升级时沿用原项目目录、Compose 项目名、命名卷和 secrets。服务源码现位于 services/algorithms/map-align。先备份 etcd 和配置，按原部署保留 JWT 覆盖文件。更新后重建服务并重启 gateway，确认 sync 成功。监控仍通过 monitoring profile 显式开启。
 
 ## 快速启动
 
@@ -40,13 +44,14 @@ curl --fail-with-body -H "X-API-Key: $OBV_API_KEY" \
 | POST JSON 配准 | /api/map-align/v1/align | /v1/align |
 | POST 文件配准 | /api/map-align/v2/align | /v2/align |
 
-仅 `accepted` 可以直接应用。对 `needs_review` 查看候选位姿和原因，`no_match` 无可用匹配。完整说明见 [API](services/map-align/docs/API.md)、[OpenAPI](services/map-align/docs/openapi.yaml) 和 [服务构建及 CLI](services/map-align/README.md)。
+仅 `accepted` 可以直接应用。对 `needs_review` 查看候选位姿和原因，`no_match` 无可用匹配。完整说明见 [API](services/algorithms/map-align/docs/API.md)、[OpenAPI](services/algorithms/map-align/docs/openapi.yaml) 和 [服务构建及 CLI](services/algorithms/map-align/README.md)。
 
 ## 平台目录
 
 - [gateway/apisix](gateway/apisix) 包含 APISIX 配置、服务注册清单和 Admin API 同步工具。
-- [services/map-align](services/map-align) 包含地图算法、接口、配置和独立 Dockerfile。
-- [infrastructure](infrastructure) 包含可选 Prometheus 与 Grafana 数据源配置。
+- [services/algorithms/map-align](services/algorithms/map-align) 包含地图算法、接口、配置和独立 Dockerfile。
+- [monitoring](monitoring) 包含主动探测、Prometheus 和四套 Grafana 仪表盘。
+- [examples/jobs.json](examples/jobs.json) 示范 REST、动态参数和 WebSocket 路由。
 - [compose.yaml](compose.yaml) 编排网关、控制网络、算法网络和监控网络。
 - [tests/verify_routes.py](tests/verify_routes.py) 用现有 v1 请求文件对比四条配准路径的完整 JSON 和叠加图。
 

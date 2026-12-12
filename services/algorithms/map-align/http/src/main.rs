@@ -1,3 +1,4 @@
+mod metrics;
 mod solver;
 use axum::{
     extract::{DefaultBodyLimit, FromRequest, Multipart, Request, State},
@@ -241,6 +242,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Result<Respo
         .path_and_query()
         .map_or("/", |path| path.as_str());
     let operation = match (request.method(), path) {
+        (&Method::GET, "/metrics") => return Ok(metrics::render().into_response()),
         (&Method::GET, "/health") => return Ok(Json(json!({ "status": "ok" })).into_response()),
         (&Method::POST, "/v1/place") => solver::Operation::Place,
         (&Method::POST, "/v1/align" | "/v2/align") => solver::Operation::Align,
@@ -255,7 +257,9 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Result<Respo
         }
     };
     let binary = path == "/v2/align";
+    let waiting = metrics::waiting();
     let _slot = app.job_slot.acquire().await.map_err(ApiError::internal)?;
+    drop(waiting);
     let upload = read_payload(request, binary).await?;
     let (result, cache) = app.pool.run(operation, upload).await?;
     let outcome = match result.get("status").and_then(Value::as_str) {
@@ -264,6 +268,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Result<Respo
         Some("no_match") => "no_match",
         _ => "placed",
     };
+    metrics::record(outcome, cache);
     Ok((
         [("x-obv-reference-cache", cache), ("x-obv-result", outcome)],
         Json(result),
