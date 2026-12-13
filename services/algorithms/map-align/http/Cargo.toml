@@ -14,3 +14,5 @@ tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 sha2 = "0.10"
 algo-runtime = {path="../../../runtime"}
+utoipa = "5.4"
+serde_yaml_ng="0.10"

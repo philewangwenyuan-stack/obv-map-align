@@ -24,9 +24,14 @@ class Routes(unittest.TestCase):
     def test_server(self):
         calls = self.run_sync(True, "1")
         routes = {p: b for m, p, b in calls if m == "PUT" and p.startswith("routes/")}
-        self.assertEqual(len(routes), 7)
+        self.assertIn("/docs", routes["routes/obv-api-docs-shell"]["uris"])
+        docs = routes["routes/obv-api-docs-jwt"]
+        self.assertIn("/openapi.json", docs["uris"])
+        self.assertIn("/api/map-align/openapi.json", docs["uris"])
+        self.assertEqual(docs["plugins"]["proxy-rewrite"]["headers"]["set"]["X-Docs-Auth"], "jwt")
+        self.assertIn("routes/obv-obv-pcd_jobs-jwt", routes)
         for path, body in routes.items():
-            if not path.endswith("-health"):
+            if not path.endswith(("-health", "-shell")):
                 self.assertTrue(path.endswith("-jwt"))
                 self.assertNotIn("vars", body)
                 self.assertNotIn("key-auth", body["plugins"])

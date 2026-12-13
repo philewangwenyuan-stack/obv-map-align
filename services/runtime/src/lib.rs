@@ -1,3 +1,4 @@
+pub mod openapi;
 use axum::{
     body::{to_bytes, Body},
     http::{HeaderMap, StatusCode},
@@ -114,10 +115,23 @@ pub fn fail(code: StatusCode, msg: &str) -> Response {
 }
 
 #[derive(Clone)]
-pub struct Progress(Arc<Mutex<Value>>);
+pub struct Progress(Arc<Mutex<Value>>, tokio::sync::watch::Sender<bool>);
 impl Progress {
     pub fn new() -> Self {
-        Self(Arc::new(Mutex::new(json!({"stage":"queued","progress":0}))))
+        Self(
+            Arc::new(Mutex::new(json!({"stage":"queued","progress":0}))),
+            tokio::sync::watch::channel(false).0,
+        )
+    }
+    pub fn cancel(&self) {
+        self.1.send_replace(true);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        *self.1.borrow()
+    }
+    pub async fn cancelled(&self) {
+        let mut rx = self.1.subscribe();
+        let _ = rx.wait_for(|v| *v).await;
     }
     pub fn set(&self, stage: &str, pct: usize) {
         *self.0.lock().unwrap() = json!({"stage":stage,"progress":pct});
@@ -250,6 +264,9 @@ pub async fn schedule<T>(
     let mut op = "join";
     loop {
         let pos = decision(id.into(), op).await?;
+        if p.is_cancelled() {
+            return Err(StatusCode::CONFLICT);
+        }
         if pos == 0 {
             break;
         }
@@ -280,6 +297,10 @@ pub async fn schedule<T>(
     result
 }
 pub fn finish(p: &Progress, ok: bool) {
+    if p.is_cancelled() {
+        p.set("cancelled", 100);
+        return;
+    }
     if ok {
         DONE.fetch_add(1, Relaxed);
         p.set("completed", 100)
@@ -315,7 +336,9 @@ fn state(id: &str, j: &Record) -> Value {
     let mut v = json!({"job_id":id,"poll":root,"elapsed_ms":j.ended.unwrap_or_else(Instant::now).duration_since(j.created).as_millis()});
     j.progress.add(&mut v);
     if let Some((code, _, _)) = &j.result {
-        v["status"] = json!(if code.is_success() {
+        v["status"] = json!(if j.progress.is_cancelled() {
+            "cancelled"
+        } else if code.is_success() {
             "completed"
         } else {
             "failed"
@@ -330,6 +353,23 @@ fn state(id: &str, j: &Record) -> Value {
         });
     }
     v
+}
+// Internal only. APISIX exposes the task center endpoint, never this route.
+pub async fn cancel_job(
+    h: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> StatusCode {
+    let map = jobs();
+    match map.get(&id) {
+        Some(j) if owner(&h).as_ref() == Some(&j.owner) => {
+            if j.ended.is_some() {
+                return StatusCode::CONFLICT;
+            }
+            j.progress.cancel();
+            StatusCode::ACCEPTED
+        }
+        _ => StatusCode::NOT_FOUND,
+    }
 }
 pub fn lookup(h: &HeaderMap, id: &str, download: bool) -> Response {
     if let Some(j) = jobs().get(id) {
@@ -394,7 +434,15 @@ where
     };
     let task = async move {
         let _slot = slot;
-        let response = match schedule(&id, bg, &p, work(p.clone())).await {
+        let response = match schedule(&id, bg, &p, async {
+            tokio::select! {
+                biased;
+                _=p.cancelled()=>fail(StatusCode::CONFLICT,"cancelled"),
+                response=work(p.clone())=>response
+            }
+        })
+        .await
+        {
             Ok(r) => r,
             Err(code) => fail(code, "scheduler unavailable or queue timeout"),
         };
@@ -412,6 +460,11 @@ where
             ),
         };
         let mut map = jobs();
+        let saved = if p.is_cancelled() {
+            (StatusCode::CONFLICT, HeaderMap::new(), Default::default())
+        } else {
+            saved
+        };
         finish(&p, saved.0.is_success());
         if let Some(j) = map.get_mut(&id) {
             j.ended = Some(Instant::now());

@@ -1,3 +1,4 @@
+mod openapi;
 use algo_runtime as rt;
 use axum::{
     body::to_bytes,
@@ -67,6 +68,10 @@ struct Pool {
     idle: Mutex<Vec<Worker>>,
     slots: Semaphore,
 }
+/// 提交 LOD ZIP、multipart 或 Viewing JSON。返回 XYZ float32 二进制 model.pcd。异步模式完成后使用 result 下载。
+#[utoipa::path(post,path="/v1/convert",summary="将轻量化模型转换为 PCD",
+ request_body=crate::openapi::ViewingRequest,
+ responses((status=200,description="model.pcd 二进制附件"),(status=502,description="BIMBase 未配置、上游授权失败或资源不可用")))]
 async fn convert(State(pool): State<Arc<Pool>>, req: Request) -> Response {
     let h = req.headers().clone();
     let ty = h
@@ -225,6 +230,11 @@ async fn main() {
         }
     });
     let app = Router::new()
+        .route(
+            "/internal/jobs/{id}/cancel",
+            axum::routing::post(rt::cancel_job),
+        )
+        .route("/openapi.json", axum::routing::get(openapi::spec))
         .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
         .route("/metrics", get(|| async { rt::metrics() }))
         .route(

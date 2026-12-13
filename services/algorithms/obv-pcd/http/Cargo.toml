@@ -10,3 +10,4 @@ serde_json = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time", "fs"] }
 algo-runtime = {path="../../../runtime"}
+utoipa = "5.4"

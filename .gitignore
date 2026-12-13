@@ -8,6 +8,7 @@ digital-jwt-key.*
 /.env
 __pycache__/
 *.pyc
+/outputs/api-docs/
 /outputs/obv-pcd/
 /outputs/point-cloud-registration/
 

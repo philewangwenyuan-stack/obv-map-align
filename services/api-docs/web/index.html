@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>高精数字地图 · API 文档中心</title>
+<link rel="icon" href="data:,">
+<style>
+body{margin:0;color:#132e40;background:#f4f7fa;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+#entry{min-height:100vh;display:grid;place-items:center;background:linear-gradient(90deg,#0c5b7010 1px,transparent 1px),linear-gradient(#0c5b7010 1px,transparent 1px);background-size:40px 40px}
+#entry form{box-sizing:border-box;width:min(448px,93vw);padding:40px;background:white;border-radius:16px;box-shadow:0 12px 50px #24486118;border:1px solid #dae5ea}
+#entry strong{color:#00756c;display:flex;gap:10px;align-items:center}
+#entry h1{font-size:30px;font-weight:650;margin:18px 0 3px;line-height:1.3}
+#entry p{color:#506576;margin:8px 0 22px}
+#entry input,#entry select,#entry button{font:inherit;width:100%;padding:11px 13px;border:1px solid #c4d3dc;border-radius:8px;background:white;color:inherit;box-sizing:border-box;margin:4px 0 14px}
+#entry button,#toolbar button{background:#00695f;color:white;cursor:pointer;border:0}
+#entry button:disabled{opacity:.65}
+#entry small{color:#557080}
+#entry #error{color:#a12626;margin:0 0 12px}
+#toolbar{padding:8px 16px;display:flex;align-items:center;gap:12px;background:#0d293d;color:white;flex-wrap:wrap;font-size:14px}
+#toolbar select,#toolbar button{padding:6px 10px;font:inherit;border:0;border-radius:5px}
+#toolbar select{background:white;color:#123}
+#toolbar span{margin-right:auto}
+#entry[hidden],#toolbar[hidden]{display:none}
+#reference{--scalar-color-accent:#008575;--scalar-button-1:#00695f}
+</style>
+</head>
+<body>
+<main id="entry">
+<form autocomplete="off">
+<strong><svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 8 14 2 26 8 14 14Z M2 14 14 20 26 14 M2 20 14 26 26 20"/></svg>高精数字地图算法服务平台</strong>
+<h1>API 文档中心</h1>
+<p>验证身份后，查看接口参数、下载 OpenAPI 规范或在线调试。</p>
+<label>凭证类型<select id="scheme"><!--auth--></select></label>
+<label>访问凭证<input type="password" required autocomplete="off" id="credential" placeholder="粘贴访问凭证" spellcheck="false"></label>
+<p role="alert" id="error"></p>
+<button type="submit">进入文档中心</button>
+<small>凭证仅在当前页面使用。在线调试会调用真实算法服务。</small>
+</form>
+</main>
+<header id="toolbar" hidden><span>高精数字地图 · API 文档</span><select aria-label="选择服务" id="service"></select><button id="export">下载 OpenAPI JSON</button><button id="logout">退出</button></header>
+<div id="reference"></div>
+<script src="/_docs/app.js" defer></script>
+</body>
+</html>

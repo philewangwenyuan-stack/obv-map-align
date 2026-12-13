@@ -2,6 +2,7 @@
 
 本指引适用于仓库内的算法开发、平台集成和部署维护。新增算法先读第 1 节，再按第 9 节接入、第 10 节验收。
 
+- [自动化接口文档中心](docs/api-docs.md) · 访问网关 `/docs`，凭证通过后可查看、调试和下载规范
 - [开发框架、调度与异步 API](docs/algorithm-runtime.md) · [调度配置](services/runtime/scheduler.yaml) · [网关接入](docs/onboarding.md)
 - [二维地图 OpenAPI](services/algorithms/map-align/docs/openapi.yaml) · [BIM 转点云](services/algorithms/obv-pcd/README.md) · [三维点云配准](services/algorithms/point-cloud-registration/README.md)
 - [部署与运维](docs/DEPLOYMENT.md) · [监控](docs/monitoring.md) · [数字平台鉴权](docs/digital-jwt.md)
@@ -14,6 +15,7 @@
 |---|---|---|
 | 实现算法 | C++20，算法目录下的 `solver/` 或 `src/` | 文件解码、几何计算、采样、配准、质量判定、并行计算和结果写出。保留可独立运行的 CLI |
 | 提供 HTTP 接口 | Rust 1.88、Axum、Tokio，`http/src/` | 路由、上传、参数校验、限额、HTTP 错误、异步查询、结果下载和调用方隔离 |
+| 自动生成接口文档 | Rust + utoipa、OpenAPI 3.1、Scalar | 每个服务从 Rust 定义生成规范，文档中心按网关清单聚合。修改接口时同步更新注解与示例 |
 | 管理进程 | 各算法的 Rust 适配层 | 创建私有工作目录、启动和复用子进程、解析进度、处理超时、回收空闲进程。计算密集工作交给 C++ |
 | 复用任务能力 | [algo-runtime](services/runtime/src/lib.rs) | 读取 YAML、申请资源、任务状态、通用异步响应、指标。跨算法的共同行为在此维护 |
 | 调度资源 | [Redis Lua 脚本](services/runtime/src/admission.lua) | 原子检查运行数、线程、内存和队列容量。队列只存标识与调度元数据 |
@@ -36,7 +38,21 @@
 - 阶段来自实际计算事件。百分比是阶段刻度。即使提前返回位姿，也要等文件生成结束再释放资源。超时、断管和协议异常后丢弃故障进程，下一项任务使用健康进程。
 - Rust 和 C++ 都应校验各自处理的输入。配准接口须写明坐标系、变换方向、单位、旋转顺序及复核判据。低置信度只返回候选结果，禁止把候选当作正式位姿。
 
-### 1.2 当前部署
+### 1.2 自动生成接口文档（所有新算法必做）
+
+1. **定义与代码一起维护。** 在 `http/src/openapi.rs` 使用 `#[derive(OpenApi)]` 注册操作。优先在真实 Axum handler 上使用 `#[utoipa::path]`，请求与响应类型使用 `#[derive(ToSchema)]`。自定义分发器需显式绑定每条路径。地图服务沿用原 OpenAPI YAML 的字段约束，不要复制第二套字段表。
+2. **描述实际契约。** 每个操作提供唯一 operationId、中文摘要、方法、路径、鉴权、参数位置、必填性、类型、范围、单位和默认值。列出支持的 Content-Type、上传限制、响应示例、错误码及复核语义。文件使用 binary，multipart 的 JSON 文本字段写出示例。异步接口写清 Prefer、202、poll、进度、结果及过期行为。
+3. **接入平台。** 算法容器只在内网提供 `GET /openapi.json`。用公共库补全网关路径、任务与错误响应。在 `gateway/apisix/services/<名称>.json` 设置 `"openapi": true`。保持路径与清单一致，公开规范只使用网关同源地址。自定义任务下载协议需单独声明。
+4. **发布与验证。** 新服务需要同步 APISIX 并重启文档聚合服务读取新清单。既有服务变更后重新构建并部署相应服务。文档中心实时读取规范，无需维护合并 JSON。用 [契约检查](tests/verify_openapi.py) 核对路由、引用、鉴权和示例，在 Scalar 验证在线调用。禁止提交真实令牌、客户文件、内网地址或带凭证的调试截图。
+
+### 1.3 统一算法与任务接入
+
+- 新业务入口使用 [Rust 统一 API](services/platform/unified-api)，按 [统一接口规范](docs/unified-api.md) 提交任务。已有算法的独立 API 保留兼容性。算法计算使用 C++20，HTTP、任务适配和身份隔离使用 Rust Axum，APISIX 负责外部认证。
+- 在 gateway/apisix/services 的服务清单添加 algorithm.title、version、inputs、parameters，核对 digital_jwt 和 clients。统一入口启动时读取清单。注册后同时维护 input.rs 中的字段校验与转发、tasks.rs 中的状态与结果映射以及 openapi.rs 中的表单和示例。禁止从外部请求接受上游服务地址。
+- 复用原服务异步队列和资源预算。内部取消接口必须校验任务归属并归还 Worker 槽位，禁止直接发布到网关。仅 ACCEPTED 允许自动应用位姿，任务执行成功与配准质量分开表达。令牌不得写入重试记录。
+- 同步更新 utoipa、Scalar、接口文档和 [集成测试](tests/verify_unified.py)，验证身份隔离、队列、运行中取消、失败、重试、删除、结果下载与旧接口。修改注册清单后重启 platform-api、api-docs 并运行网关同步。当前任务状态在单实例内存中，重启前排空并取回结果。
+
+### 1.4 当前部署
 
 当前部署形态：**内网主机（全部服务） + 公网服务器（仅 frps 转发）**，用 frp 出站隧道把公网流量引到内网，
 因为现场出口处于运营商 CGNAT 之后，无法做端口映射。
@@ -87,6 +103,8 @@ obv-algorithm-platform/
 │   ├── sync.py               将服务清单和认证策略同步进 etcd
 │   └── obv_jwt.lua           数字平台 JWT 校验及用户身份注入
 ├── services/
+│   ├── platform/unified-api/ Rust 统一入口、算法注册和任务中心
+│   ├── api-docs/             Rust 文档聚合服务与本地 Scalar 前端
 │   ├── runtime/              Rust 公共库、scheduler.yaml、准入脚本及测试
 │   └── algorithms/
 │       ├── map-align/        二维地图放置与配准，CMake + C++20
@@ -131,6 +149,8 @@ obv-algorithm-platform/
 
 | 镜像 | 来源 | 说明 |
 |---|---|---|
+| `obv-platform-api:platform` | `services/platform/unified-api/Dockerfile` | Rust 统一算法与任务 API |
+| `obv-api-docs:platform` | `services/api-docs/Dockerfile` | Rust 聚合服务与固定版本 Scalar 静态资源 |
 | `obv-map-align:platform` | `services/algorithms/map-align/Dockerfile` | Rust 适配层 + C++ 求解器（多阶段） |
 | `obv-pcd:platform` | `services/algorithms/obv-pcd/Dockerfile` | Rust HTTP + C++20 转换器 |
 | `obv-registration:platform` | `services/algorithms/point-cloud-registration/Dockerfile` | Rust HTTP + C++20 配准器 |
@@ -163,7 +183,7 @@ obv-algorithm-platform/
 |---|---|
 | `9080` | APISIX 业务端口（宿主 8765 映射到此） |
 | `8765` | map-align（算法容器） |
-| `8080` | obv-pcd 和 point-cloud-registration 各自在独立容器监听 |
+| `8080` | platform-api、api-docs、obv-pcd 和 point-cloud-registration 各自在独立容器监听 |
 | `2379/2380` | etcd（`control` 网络） |
 | `6379` | redis（`control` 网络）及 redis-task（`tasks` 网络） |
 | `9180` | APISIX Admin API（仅网关容器内 127.0.0.1） |
@@ -178,6 +198,8 @@ obv-algorithm-platform/
 
 | 方法 | 路径 | 鉴权 |
 |---|---|---|
+| `GET` | `/docs`、`/docs/{算法名}` | 登录入口，未认证不展示接口定义 |
+| `GET` | `/openapi.json`、`/api/{算法名}/openapi.json` | 与网关认证策略一致 |
 | `GET` | `/health`、`/api/map-align/health` | 公开 |
 | `POST` | `/api/map-align/v1/place`（兼容 `/v1/place`） | Bearer |
 | `POST` | `/api/map-align/v1/align`（兼容 `/v1/align`） | Bearer，JSON + base64 |
@@ -264,7 +286,8 @@ curl.exe -H "Authorization: Bearer $token" `
 3. **接入 Rust。** 在 `http/Cargo.toml` 引用 `algo-runtime = { path = "../../../runtime" }`。普通单结果接口参考 [BIM 服务](services/algorithms/obv-pcd/http/src/main.rs)，使用 `init`、`cleanup`、`submit`、`Progress::set`、`lookup`。多文件或提前返回参考 [点云服务](services/algorithms/point-cloud-registration/http/src/main.rs)，复用 `reserve`、`schedule`、`finish`。
 4. **声明资源。** 在 YAML 新增算法条目，同时检查公共库中名称、线程与 Worker 上限映射。实现最小预热、按需创建、超时退出、空闲回收，确保失败与取消路径也释放资源。
 5. **注册与打包。** 按平台开发任务更新公共 Compose。构建上下文用 `./services`，Dockerfile 路径用 `algorithms/<名称>/Dockerfile`，复用 `*runtime` 与 `*runtime-env`。在 `gateway/apisix/services/` 声明路径、方法、限流及 `digital_jwt`。通用异步接口设 `async_jobs: true`，多文件接口显式列出路由。
-6. **接入监控。** 提供 `/health` 和内部 `/metrics`，复用 `algo_runtime::metrics()`。配置 Prometheus 抓取和网关健康探测，核对 Grafana 的 [任务仪表盘](monitoring/grafana/dashboards/tasks.json)。指标标签避免用户、文件名与任务 ID。
+6. **接入自动文档。** 按第 1.2 节实现并验证，新增接口须与实现同批提交文档定义。
+7. **接入监控。** 提供 `/health` 和内部 `/metrics`，复用 `algo_runtime::metrics()`。配置 Prometheus 抓取和网关健康探测，核对 Grafana 的 [任务仪表盘](monitoring/grafana/dashboards/tasks.json)。指标标签避免用户、文件名与任务 ID。
 
 ### 9.2 仓库与部署边界
 
@@ -285,6 +308,7 @@ curl.exe -H "Authorization: Bearer $token" `
 |---|---|
 | C++20 算法 | 固定样本、异常输入、低重叠样本。比较精度、复核判定、结果文件及耗时 |
 | Rust 接口 | 同步与异步结果一致、进度、文件下载、未鉴权拒绝、跨用户 404、超时后可再次执行 |
+| 接口定义 | 运行 `tests/test_sync.py` 和 `tests/verify_openapi.py`，检查 Scalar 登录、按服务切换、JSON 下载和同源调试 |
 | 共享调度 | [准入测试](services/runtime/tests/admission.py)、[跨算法预算](services/runtime/tests/shared_budget.py)、[任务接口](services/runtime/tests/jobs.py)。确认队满拒绝、超额排队、资源释放及空闲回收 |
 | 性能 | 固定输入和并发配置，区分冷启动与缓存命中，记录样本量、吞吐、均值、P95、容器内存峰值及质量差异 |
 | 网关与部署 | 核对合并后的 Compose、服务清单、JWT、健康检查、Prometheus 抓取和 Grafana 面板 |

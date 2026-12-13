@@ -1,6 +1,7 @@
 {
   "name": "obv-pcd",
   "async_jobs": true,
+  "openapi": true,
   "target": "obv-pcd:8080",
   "paths": [
     "/v1/convert"
@@ -13,5 +14,15 @@
   "burst": 2,
   "concurrency": 6,
   "timeout": 135,
-  "digital_jwt": true
+  "digital_jwt": true,
+  "algorithm": {
+    "title": "BIM 转点云",
+    "version": "1.0.0",
+    "inputs": {
+      "model": "LOD ZIP，或在 inputs 中传 access_token 和 manifest_urn / viewing"
+    },
+    "parameters": {
+      "resolution_m": "采样步长，0.005–1 米，默认 0.05"
+    }
+  }
 }

@@ -1,0 +1,59 @@
+{
+  "name": "v1",
+  "target": "platform-api:8080",
+  "openapi": true,
+  "health": "/health",
+  "clients": [
+    "*"
+  ],
+  "digital_jwt": true,
+  "rate": 12,
+  "burst": 24,
+  "concurrency": 24,
+  "timeout": 45,
+  "routes": [
+    {
+      "id": "registry",
+      "methods": [
+        "GET"
+      ],
+      "paths": [
+        "/algorithms",
+        "/algorithms/:code",
+        "/algorithms/:code/versions"
+      ]
+    },
+    {
+      "id": "tasks",
+      "methods": [
+        "GET"
+      ],
+      "paths": [
+        "/tasks",
+        "/tasks/:id",
+        "/tasks/:id/progress",
+        "/tasks/:id/results"
+      ]
+    },
+    {
+      "id": "submit",
+      "methods": [
+        "POST"
+      ],
+      "paths": [
+        "/tasks",
+        "/tasks/:id/cancel",
+        "/tasks/:id/retry"
+      ]
+    },
+    {
+      "id": "delete",
+      "methods": [
+        "DELETE"
+      ],
+      "paths": [
+        "/tasks/:id"
+      ]
+    }
+  ]
+}

@@ -91,6 +91,30 @@ services:
     depends_on:
       gateway: {condition: service_healthy}
     restart: "on-failure:3"
+  platform-api:
+    build: ./services/platform/unified-api
+    image: obv-platform-api:platform
+    networks: [algorithms]
+    volumes: ["./gateway/apisix/services:/manifests:ro"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    environment:
+      TASK_TTL_SECONDS: "${TASK_TTL_SECONDS:-900}"
+      TASK_MAX_COUNT: "${TASK_MAX_COUNT:-128}"
+      TASK_INPUT_MIB: "${TASK_INPUT_MIB:-256}"
+  api-docs:
+    build: ./services/api-docs
+    image: obv-api-docs:platform
+    networks: [algorithms]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["./gateway/apisix/services:/manifests:ro"]
+    mem_limit: 128m
   point-cloud-registration:
     <<: *runtime
     build: {context: ./services, dockerfile: algorithms/point-cloud-registration/Dockerfile}

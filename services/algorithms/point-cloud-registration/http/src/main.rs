@@ -1,3 +1,4 @@
+mod openapi;
 use algo_runtime as rt;
 use axum::{
     extract::{DefaultBodyLimit, Multipart, Path, State},
@@ -206,7 +207,13 @@ async fn solve(
     };
     // A timeout or broken pipe drops only this child. Return its empty slot
     // so the next request can start a replacement with the same thread count.
-    let result = timeout(Duration::from_secs(150), work).await;
+    // Dropping the solver future kills the child. Always put the empty
+    // slot back so cancellation cannot shrink the pool permanently.
+    let result = tokio::select! {
+        biased;
+        _=progress.cancelled()=>Ok(Ok(json!({"status":"cancelled"}))),
+        value=timeout(Duration::from_secs(150),work)=>value
+    };
     if !matches!(result, Ok(Ok(_))) {
         eprintln!("registration worker {} failed", slot.id);
     }
@@ -215,9 +222,13 @@ async fn solve(
     match result {
         Ok(Ok(v)) => v,
         Ok(Err(_)) => json!({"status":"failed","error":"worker unavailable"}),
-        Err(_) => json!({"status":"failed","error":"solver timeout"}),
+        Err(_) => json!({"status":"failed","http_status":504,"error":"solver timeout"}),
     }
 }
+/// 求解移动点云到 BIM 参考坐标系的刚体变换。异步时按 poll 查询。needs_review 需要人工复核。
+#[utoipa::path(post,path="/v1/align",summary="配准两份 PCD 点云",
+ request_body(content=crate::openapi::RegistrationForm,content_type="multipart/form-data"),
+ responses((status=200,description="配准质量、位姿和下载地址",body=crate::openapi::RegistrationReport)))]
 async fn submit(State(app): State<App>, h: HeaderMap, mut form: Multipart) -> Response {
     let Some(user) = owner(&h) else {
         return error(StatusCode::UNAUTHORIZED, "gateway identity required");
@@ -311,20 +322,28 @@ async fn submit(State(app): State<App>, h: HeaderMap, mut form: Multipart) -> Re
     let defer = options["defer_files"] == true && options["pose_only"] != true;
     let task = tokio::spawn(async move {
         let _slot = slot;
-        let mut v=rt::schedule(&id,background,&progress,async {
- let _permit=app.worker.acquire().await.unwrap();
- solve(&app,&dir,&id,&progress,defer.then_some(tx)).await
- }).await.unwrap_or_else(|code|json!({"status":"failed","http_status":code.as_u16(),"error":"scheduler unavailable or queue timeout"}));
+        let mut v = rt::schedule(&id, background, &progress, async {
+            let _permit = app.worker.acquire().await.unwrap();
+            solve(&app, &dir, &id, &progress, defer.then_some(tx)).await
+        })
+        .await
+        .unwrap_or_else(|code| {
+            json!({"status":"failed","http_status":code.as_u16(),"error":"scheduler unavailable or queue timeout"})
+        });
+        for name in ["reference_pcd", "moving_pcd"] {
+            let _ = fs::remove_file(dir.path().join(name)).await;
+        }
+        // Serialize the final status with cancellation acknowledgement.
+        let mut jobs = app.jobs.lock().await;
+        if progress.is_cancelled() {
+            v = json!({"status":"cancelled"});
+        }
         rt::finish(
             &progress,
             v["status"] != "failed" && v["files_status"] != "failed",
         );
         progress.add(&mut v);
         v["job_id"] = json!(id);
-        for name in ["reference_pcd", "moving_pcd"] {
-            let _ = fs::remove_file(dir.path().join(name)).await;
-        }
-        let mut jobs = app.jobs.lock().await;
         if let Some(j) = jobs.get_mut(&id) {
             j.finished = true;
             j.state = v.clone();
@@ -361,6 +380,19 @@ async fn submit(State(app): State<App>, h: HeaderMap, mut form: Multipart) -> Re
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "job failed"),
     }
 }
+async fn cancel_job(State(app): State<App>, h: HeaderMap, Path(id): Path<String>) -> StatusCode {
+    let jobs = app.jobs.lock().await;
+    match jobs.get(&id) {
+        Some(j) if owner(&h).as_ref() == Some(&j.owner) => {
+            if j.finished || j.progress.is_cancelled() {
+                return StatusCode::CONFLICT;
+            }
+            j.progress.cancel();
+            StatusCode::ACCEPTED
+        }
+        _ => StatusCode::NOT_FOUND,
+    }
+}
 async fn lookup(app: &App, h: &HeaderMap, id: &str) -> Option<(Value, Arc<TempDir>)> {
     let user = owner(h)?;
     let jobs = app.jobs.lock().await;
@@ -372,12 +404,18 @@ async fn lookup(app: &App, h: &HeaderMap, id: &str) -> Option<(Value, Arc<TempDi
     j.progress.add(&mut v);
     Some((v, j.dir.clone()))
 }
+#[utoipa::path(get,path="/v1/jobs/{id}",summary="查询点云配准进度与结果",
+ params(("id"=String,Path,description="提交时返回的 job_id")),
+ responses((status=200,description="排队时 status 仍为 running，查看 stage",body=crate::openapi::RegistrationReport),(status=404,description="任务不存在、过期或不属于当前用户")))]
 async fn status(State(app): State<App>, h: HeaderMap, Path(id): Path<String>) -> Response {
     match lookup(&app, &h, &id).await {
         Some((v, _)) => Json(v).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
+#[utoipa::path(get,path="/v1/jobs/{id}/files/{name}",summary="下载配准点云、叠加点云或偏差点云",
+ params(("id"=String,Path,description="任务 ID"),("name"=String,Path,description="aligned.pcd、overlay.pcd 或 deviation.pcd")),
+ responses((status=200,description="二进制 PCD 文件",body=Vec<u8>,content_type="application/octet-stream"),(status=404,description="文件未就绪、过期或无权访问")))]
 async fn download(
     State(app): State<App>,
     h: HeaderMap,
@@ -461,7 +499,7 @@ async fn main() {
                 .retain(|_, j| !j.finished || j.expires > Instant::now());
         }
     });
-    let router=Router::new().route("/metrics",get(||async{rt::metrics()})).route("/health",get(|State(a):State<App>|async move{Json(json!({"status":"ok","workers":a.threads.len(),"threads":a.threads.as_slice(),"available":a.worker.available_permits()}))}))
+    let router=Router::new().route("/internal/jobs/{id}/cancel",axum::routing::post(cancel_job)).route("/openapi.json",axum::routing::get(openapi::spec)).route("/metrics",get(||async{rt::metrics()})).route("/health",get(|State(a):State<App>|async move{Json(json!({"status":"ok","workers":a.threads.len(),"threads":a.threads.as_slice(),"available":a.worker.available_permits()}))}))
         .route("/v1/align",post(submit)).route("/v1/jobs/{id}",get(status))
         .route("/v1/jobs/{id}/files/{name}",get(download))
         .layer(DefaultBodyLimit::max(32*1024*1024)).with_state(app);

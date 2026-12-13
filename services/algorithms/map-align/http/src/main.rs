@@ -1,3 +1,4 @@
+mod openapi;
 use algo_runtime as rt;
 mod metrics;
 mod solver;
@@ -322,6 +323,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(
         listener,
         Router::new()
+            .route(
+                "/internal/jobs/{id}/cancel",
+                axum::routing::post(rt::cancel_job),
+            )
+            .route("/openapi.json", axum::routing::get(openapi::spec))
             .route(
                 "/v1/jobs/{id}",
                 axum::routing::get(|r: Request| async move {

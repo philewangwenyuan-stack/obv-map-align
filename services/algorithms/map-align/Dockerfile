@@ -12,6 +12,7 @@ FROM rust:1.88-slim-bookworm AS rust-build
 COPY runtime/ /src/runtime/
 WORKDIR /src/algorithms/map-align/http
 COPY algorithms/map-align/http/ ./
+COPY algorithms/map-align/docs/openapi.yaml ../docs/openapi.yaml
 RUN cargo test --locked --release && cargo build --locked --release
 
 FROM debian:bookworm-slim

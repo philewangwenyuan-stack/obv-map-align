@@ -1,6 +1,7 @@
 {
   "name": "map-align",
   "async_jobs": true,
+  "openapi": true,
   "target": "map-align:8765",
   "paths": [
     "/v1/place",
@@ -16,5 +17,23 @@
   "burst": 4,
   "concurrency": 16,
   "timeout": 135,
-  "digital_jwt": true
+  "digital_jwt": true,
+  "algorithm": {
+    "title": "二维地图配准",
+    "version": "2.0.0",
+    "inputs": {
+      "reference_pgm": "PGM",
+      "reference_yaml": "YAML",
+      "moving_pgm": "PGM",
+      "moving_yaml": "YAML"
+    },
+    "parameters": {
+      "reference_grid_pose_in_obv": "参考栅格左下角位姿 {x_m,y_m,yaw_rad}，与 reference_slam_origin_in_obv 二选一",
+      "reference_slam_origin_in_obv": "参考 SLAM 原点位姿",
+      "moving_grid_pose_in_obv": "可选移动栅格初始位姿",
+      "moving_slam_origin_in_obv": "可选移动 SLAM 原点位姿",
+      "mode": "auto、partial_overlap、equal_walls、interior_weighted、landmarks",
+      "config_yaml": "可选完整 YAML 字符串，与 mode 二选一"
+    }
+  }
 }

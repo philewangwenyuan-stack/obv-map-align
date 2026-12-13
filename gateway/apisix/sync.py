@@ -124,7 +124,7 @@ def validate_routes(service, routes):
             routes.add(uid + "-jwt")
 
 
-def configure_route(service, allowed, upstream, prefix, uid, endpoint):
+def configure_route(service, allowed, upstream, prefix, uid, endpoint, *, docs=False):
     paths = [prefix + path for path in endpoint["paths"]]
     if service.get("legacy") and endpoint["methods"] == ["POST"]:
         paths.extend(endpoint["paths"])
@@ -150,6 +150,10 @@ def configure_route(service, allowed, upstream, prefix, uid, endpoint):
             "prometheus": {},
         },
     }
+    if service.get("name") == "v1":
+        route["plugins"]["proxy-rewrite"]["headers"]["set"]["X-Platform-Auth"] = "key"
+    if docs:
+        route["plugins"]["proxy-rewrite"]["headers"]["set"]["X-Docs-Auth"] = "key"
     if not JWT_ONLY:
         request("PUT", "routes/" + uid, route)
     if jwt_enabled(service):
@@ -165,7 +169,42 @@ def configure_route(service, allowed, upstream, prefix, uid, endpoint):
             "functions": [annotate + "return require('apisix.obv_jwt').authenticate(ctx) end"],
         }
         plugins["proxy-rewrite"]["headers"]["remove"] = ["Authorization", "X-Tenant-Id"]
+        if service.get("name") == "v1":
+            plugins["proxy-rewrite"]["headers"]["set"]["X-Platform-Auth"] = "jwt"
+        if docs:
+            plugins["proxy-rewrite"]["headers"]["set"]["X-Docs-Auth"] = "jwt"
         request("PUT", "routes/" + uid + "-jwt", route)
+
+
+def configure_docs(services, clients, routes, active):
+    published = [s for s in services if s.get("openapi") is True]
+    if not published:
+        return
+    uid = "obv-api-docs"
+    active.add(uid)
+    request("PUT", "upstreams/" + uid, {
+        "name": uid, "type": "roundrobin", "nodes": {"api-docs:8080": 1},
+        "retries": 0, "timeout": {"connect": 3, "send": 5, "read": 10},
+    })
+    # The bootstrap page contains no specification. Only the JSON endpoint
+    # is permitted to fetch the protected catalogue after authentication.
+    shell = uid + "-shell"
+    routes.add(shell)
+    mode = "jwt" if JWT_ONLY else ("both" if os.getenv("OBV_DIGITAL_JWT") == "1" else "key")
+    request("PUT", "routes/" + shell, {
+        "name": shell, "uris": ["/docs", "/docs/", "/docs/:service", "/_docs/:file"],
+        "methods": ["GET"], "upstream_id": uid,
+        "plugins": {"proxy-rewrite": {"headers": {
+            "remove": ["Authorization", "X-API-Key", "Cookie"], "set": {"X-Docs-Mode": mode}}}},
+    })
+    spec = {"rate": 6, "burst": 10, "concurrency": 16, "digital_jwt": True}
+    paths = ["/openapi.json"] + ["/api/" + s["name"] + "/openapi.json" for s in published]
+    configure_route(spec, list(clients), uid, "", uid, {"methods": ["GET"], "paths": paths}, docs=True)
+    if not JWT_ONLY:
+        routes.add(uid)
+    if jwt_enabled(spec):
+        routes.add(uid + "-jwt")
+
 
 def reconcile():
     clients = load_clients()
@@ -174,7 +213,7 @@ def reconcile():
     routes = set()
     for service in services:
         name = service["name"]
-        if not re.fullmatch(r"[a-z][a-z0-9-]{0,48}", name) or name in names or name.endswith(("-health", "-jwt")):
+        if name in ("api-docs", "api-docs-shell") or not re.fullmatch(r"[a-z][a-z0-9-]{0,48}", name) or name in names or name.endswith(("-health", "-jwt")):
             raise ValueError("Invalid or duplicate service name")
         if service.get("legacy") and name != "map-align":
             raise ValueError("Only map-align owns the existing root paths")
@@ -207,6 +246,7 @@ def reconcile():
     # Retire only this platform's managed routes before removing upstreams.
     active = {"obv-" + name for name in names}
     routes.update(uid + "-health" for uid in active)
+    configure_docs(services, clients, routes, active)
     for kind, keep in [("routes", routes), ("upstreams", active)]:
         for item in request("GET", kind)["list"]:
             uid = item["key"].rsplit("/", 1)[-1]

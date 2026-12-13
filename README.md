@@ -1,3 +1,7 @@
+# 高精数字地图算法服务平台
+
+新接入请看 [统一 API 与 Postman 示例](docs/unified-api.md)。用 `GET /api/v1/algorithms` 获取算法清单，`POST /api/v1/tasks` 提交任务。在线文档入口为 `/docs/v1`。已有算法接口继续可用。
+
 # 系统架构
 obv-algorithm-platform/
 ├── gateway/                 # API 网关
@@ -7,6 +11,8 @@ obv-algorithm-platform/
 │       ├── obv_jwt.lua
 │       └── sync.py
 ├── services/
+│   ├── platform/unified-api/ # Rust 统一入口、算法注册与任务中心
+│   ├── api-docs/            # Scalar 接口文档中心
 │   ├── runtime/             # Rust 调度库、YAML 及 Redis 准入脚本
 │   └── algorithms/
 │       ├── map-align/       # 地图配准
@@ -28,7 +34,7 @@ obv-algorithm-platform/
 
 Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端限流计数。三个算法统一采用 Rust HTTP 和 C++20 Worker，独立的 redis-task 协调全局资源。服务独立构建，通过内部网络接入网关。
 
-[算法开发框架、调度与任务 API](docs/algorithm-runtime.md) · [调度 YAML](services/runtime/scheduler.yaml) · [接入 HTTP 和 WebSocket](docs/onboarding.md) · [开启可视化监控](docs/monitoring.md) · [数字平台鉴权](docs/digital-jwt.md)
+[在线接口文档中心与接入规范](docs/api-docs.md) · [算法开发框架、调度与任务 API](docs/algorithm-runtime.md) · [调度 YAML](services/runtime/scheduler.yaml) · [接入 HTTP 和 WebSocket](docs/onboarding.md) · [开启可视化监控](docs/monitoring.md) · [数字平台鉴权](docs/digital-jwt.md)
 
 升级时沿用原项目目录、Compose 项目名、命名卷和 secrets。算法服务源码位于 services/algorithms。先备份 etcd 和配置，按原部署保留 JWT 覆盖文件。更新后重建服务并重启 gateway，确认 sync 成功。监控仍通过 monitoring profile 显式开启。
 
