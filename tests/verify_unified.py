@@ -62,7 +62,23 @@ api = '/api/v1/algorithms'
 call(api, expected=401, auth=None)
 codes = {item['code'] for item in call(api)['items']}
 pcd = 'point-cloud-registration'
-assert {pcd, 'map-align', 'obv-pcd'} <= codes
+assert {pcd, 'map-align', 'obv-pcd', 'workface-split', 'workorder-dispatch'} <= codes
+split = dict(surface_id='demo', polygon=[[0,0],[12,0],[12,1],[0,1]],
+             width_m=1, overlap=0, wall_clearance_m=0, max_area_m2=4)
+path = call(tasks, 'POST', dict(algorithm='workface-split', inputs=dict(request=split)), 202)['poll']
+wait(path)
+call(path+'/results', expected=404, auth=other)
+units = call(path+'/results')['result']['orders']
+assert len(units) == 3
+units[0].update(status='ASSIGNED',robot_id='A')
+plan = dict(plan_version='v1',orders=units,robots=[
+    dict(id='A',pose=[0,0],capabilities=['grind'],remaining_area_m2=12,
+         grind_mps=.25,travel_mps=1,turn_rad_s=1)])
+path = call(tasks, 'POST', dict(algorithm='workorder-dispatch',inputs=dict(request=plan)), 202)['poll']
+wait(path)
+report = call(path+'/results')['result']
+assert report['proposal_only'] and not report['unassigned']
+assert report['queues'][0]['sequence'][0]['id']==units[0]['id']
 assert call(api+'/'+pcd)['version'] in call(api+'/'+pcd+'/versions')['versions']
 call(api+'/unknown', expected=404)
 call(tasks, 'POST', {}, 400)

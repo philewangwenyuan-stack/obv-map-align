@@ -17,6 +17,8 @@ obv-algorithm-platform/
 │   └── algorithms/
 │       ├── map-align/       # 地图配准
 │       ├── obv-pcd/         # BIM 转点云
+│       ├── workface-split/  # 作业面拆分
+│       ├── workorder-dispatch/ # 工单分配与重调度
 │       └── point-cloud-registration/ # 三维点云配准
 ├── monitoring/
 │   ├── grafana/             # 可视化仪表盘
@@ -41,6 +43,8 @@ Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端�
 ## 服务器部署
 
 见 [迁移和验收](deploy/README.md)。服务还包括 [点云转换](services/algorithms/obv-pcd/README.md) 和 [点云配准](services/algorithms/point-cloud-registration/README.md)。
+
+[作业面拆分](services/algorithms/workface-split/README.md) 与 [工单分配](services/algorithms/workorder-dispatch/README.md) 可通过 [统一任务 API](docs/unified-api.md) 独立调用。调度默认保留已分配队列，仅返回计划建议。
 
 ## 仅本机开发（独立环境，API Key）
 

@@ -11,7 +11,7 @@ scrape_configs:
       - targets: ["map-align:8765"]
   - job_name: algorithm-workers
     static_configs:
-      - targets: ["point-cloud-registration:8080", "obv-pcd:8080"]
+      - targets: ["point-cloud-registration:8080", "obv-pcd:8080", "workface-split:8080", "workorder-dispatch:8080"]
   - job_name: node
     static_configs:
       - targets: ["node:9100"]
@@ -21,6 +21,8 @@ scrape_configs:
   - job_name: health
     metrics_path: /probe
     static_configs:
+      - targets: ["http://gateway:9080/api/workface-split/health", "http://gateway:9080/api/workorder-dispatch/health"]
+        labels: {module: health}
       - targets: ["http://gateway:9080/api/point-cloud-registration/health", "http://gateway:9080/api/obv-pcd/health", "http://gateway:9080/health", "http://gateway:9080/api/map-align/health", "http://map-align:8765/health"]
         labels: {module: health}
       - targets:

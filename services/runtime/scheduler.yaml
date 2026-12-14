@@ -6,6 +6,20 @@ max_queued: 24
 sync_wait_s: 10
 async_wait_s: 120
 algorithms:
+  workface-split:
+    min_workers: 0
+    max_workers: 2
+    threads: 1
+    memory_mib: 384
+    idle_s: 120
+    queue: 4
+  workorder-dispatch:
+    min_workers: 0
+    max_workers: 2
+    threads: 1
+    memory_mib: 384
+    idle_s: 120
+    queue: 4
   map-align:
     min_workers: 1
     max_workers: 2

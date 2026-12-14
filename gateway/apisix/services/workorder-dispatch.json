@@ -1,0 +1,26 @@
+{
+  "name": "workorder-dispatch",
+  "async_jobs": true,
+  "openapi": true,
+  "target": "workorder-dispatch:8080",
+  "paths": [
+    "/v1/dispatch"
+  ],
+  "health": "/health",
+  "clients": [
+    "*"
+  ],
+  "rate": 2,
+  "burst": 4,
+  "concurrency": 6,
+  "timeout": 135,
+  "digital_jwt": true,
+  "algorithm": {
+    "title": "工单分配与重调度",
+    "version": "1.0.0",
+    "inputs": {
+      "request": "JSON 对象，含 plan_version、robots、orders"
+    },
+    "parameters": {}
+  }
+}

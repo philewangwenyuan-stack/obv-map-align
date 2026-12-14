@@ -70,6 +70,8 @@ pub fn init(name: &'static str) -> &'static Config {
         let (wk, th, cap) = match name {
             "map-align" => ("OBV_WORKERS", "OBV_SOLVER_THREADS", 16),
             "point-cloud-registration" => ("PCD_WORKERS", "PCD_THREADS", 8),
+            "workface-split" => ("SPLIT_WORKERS", "SPLIT_THREADS", 8),
+            "workorder-dispatch" => ("DISPATCH_WORKERS", "DISPATCH_THREADS", 8),
             _ => ("BIM_WORKERS", "BIM_THREADS", 8),
         };
         let max = variable(wk, num(a, "max_workers", 1, cap));

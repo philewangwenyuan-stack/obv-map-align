@@ -25,9 +25,9 @@ pub(super) async fn spec() -> Json<Value> {
     progress["summary"] = json!("查询任务进度和队列位置");
     doc["paths"]["/api/v1/tasks/{id}/progress"]["get"] = progress;
     let task = json!({"type":"object","required":["algorithm","inputs"],"properties":{
-    "algorithm":{"type":"string","enum":["map-align","obv-pcd","point-cloud-registration"]},
+    "algorithm":{"type":"string","enum":["map-align","obv-pcd","point-cloud-registration","workface-split","workorder-dispatch"]},
     "version":{"type":"string","description":"省略使用已部署版本"},
-    "inputs":{"type":"object","description":"文件名字段对应 Base64 字符串。BIM 也支持 access_token 与 manifest_urn 或 viewing。"},
+    "inputs":{"type":"object","description":"拆分和调度传 request 对象，最多 4 MiB。其他算法文件名字段对应 Base64 字符串。BIM 也支持 access_token 与 manifest_urn 或 viewing。"},
     "parameters":{"type":"object","description":"算法专用参数，通过算法详情查询"}
     }});
     let sample = json!({"algorithm":"point-cloud-registration","inputs":{"reference_pcd":"<Base64>","moving_pcd":"<Base64>"},"parameters":{"voxel_size_m":0.05}});
@@ -44,7 +44,7 @@ pub(super) async fn spec() -> Json<Value> {
         form["properties"][key] = json!({"type":"string","format":"binary"});
     }
     doc["paths"]["/api/v1/tasks"]["post"]["requestBody"] = json!({"required":true,"content":{
-    "application/json":{"schema":task,"example":sample},"multipart/form-data":{"schema":form}
+    "application/json":{"schema":task,"examples":{"registration":{"value":sample},"split":{"value":{"algorithm":"workface-split","inputs":{"request":{"surface_id":"F1-v1","polygon":[[0,0],[12,0],[12,4],[0,4]],"obstacles":[[[4,1],[6,1],[6,3],[4,3]]],"max_area_m2":10}}}},"dispatch":{"value":{"algorithm":"workorder-dispatch","inputs":{"request":{"plan_version":"v1","robots":[{"id":"A","capabilities":["grind"],"pose":[0,0],"remaining_area_m2":100,"grind_mps":0.25,"travel_mps":1,"turn_rad_s":1}],"orders":[{"id":"w1","area_m2":4,"entry":[0,0],"exit":[4,0],"grind_m":4}]}}}}}},"multipart/form-data":{"schema":form}
     }});
     doc["components"]["schemas"]["Envelope"] = json!({"type":"object","required":["code","message","request_id","timestamp","data"],"properties":{
     "code":{"type":"integer","description":"0 成功，非零为平台错误码"},"message":{"type":"string"},

@@ -1,5 +1,6 @@
 mod input;
 mod openapi;
+mod planning;
 mod tasks;
 use axum::{
     extract::{DefaultBodyLimit, Path, Request, State},
@@ -165,7 +166,8 @@ fn setting(name: &str, default: usize, limit: usize) -> usize {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let mut registry = BTreeMap::new();
-    for file in std::fs::read_dir("/manifests").unwrap() {
+    let manifests = std::env::var("PLATFORM_MANIFEST_DIR").unwrap_or_else(|_| "/manifests".into());
+    for file in std::fs::read_dir(manifests).unwrap() {
         let path = file.unwrap().path();
         if path.extension().is_none_or(|v| v != "json") {
             continue;
@@ -217,7 +219,11 @@ async fn main() {
         .route("/openapi.json", get(openapi::spec))
         .with_state(app);
     axum::serve(
-        tokio::net::TcpListener::bind("0.0.0.0:8080").await.unwrap(),
+        tokio::net::TcpListener::bind(
+            std::env::var("PLATFORM_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into()),
+        )
+        .await
+        .unwrap(),
         api,
     )
     .await

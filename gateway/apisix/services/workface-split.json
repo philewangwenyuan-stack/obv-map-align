@@ -1,0 +1,26 @@
+{
+  "name": "workface-split",
+  "async_jobs": true,
+  "openapi": true,
+  "target": "workface-split:8080",
+  "paths": [
+    "/v1/split"
+  ],
+  "health": "/health",
+  "clients": [
+    "*"
+  ],
+  "rate": 2,
+  "burst": 4,
+  "concurrency": 6,
+  "timeout": 135,
+  "digital_jwt": true,
+  "algorithm": {
+    "title": "作业面拆分",
+    "version": "1.0.0",
+    "inputs": {
+      "request": "JSON 对象，含 surface_id、polygon 和可选 obstacles"
+    },
+    "parameters": {}
+  }
+}

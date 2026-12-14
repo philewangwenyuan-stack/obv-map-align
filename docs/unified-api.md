@@ -17,6 +17,14 @@
 4. HTTP 202 表示已受理。在 Post-response 脚本保存轮询路径，使用 `pm.environment.set("poll", pm.response.json().data.poll);`。每隔约 1 秒 GET `{{baseUrl}}{{poll}}`。
 5. 当 `data.status` 为 `SUCCEEDED`，GET `{{baseUrl}}{{poll}}/results`。读取 `data.result` 中的原始报告，按需用同一凭证 GET 域名加 `data.files` 中的相对路径。BIM 转换直接下载 `data.files["model.pcd"]`。仅 `quality_status=ACCEPTED` 可直接应用位姿。遇到 `NEEDS_REVIEW` 应展示候选值并人工复核，`NO_MATCH` 表示无可用匹配。转换任务没有配准质量，返回 null。
 
+### 拆分和工单调度
+
+向同一任务入口发送 JSON，在 `inputs.request` 内传算法对象，最多 4 MiB。两个服务分别注册，均不依赖进程中最近一次拆分。
+
+1. 提交 [workface-split](../services/algorithms/workface-split/README.md)，取回 `data.result.orders` 和几何信息。
+2. 将工单数组、机器人和原计划版本交给 [workorder-dispatch](../services/algorithms/workorder-dispatch/README.md)。已有工单必须按原队列顺序附带状态与机器人归属。默认仅增量追加。
+3. 从结果检查 `queues`、`owner_changes`、`alerts` 和 `unassigned`。应用前须由数字平台原子核对 `plan_version`。重试使用旧输入，不会读取最新状态。
+
 ### 其他输入
 
 | algorithm | File 字段 | task 文本示例 |

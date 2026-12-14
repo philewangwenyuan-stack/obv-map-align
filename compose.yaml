@@ -133,6 +133,34 @@ services:
       PCD_THREADS: ${PCD_THREADS:-}
     tmpfs:
       - /tmp:size=1536m,mode=1777
+  workface-split:
+    <<: *runtime
+    build: {context: ./services, dockerfile: algorithms/workface-split/Dockerfile}
+    image: obv-workface-split:platform
+    environment: *runtime-env
+    networks: [algorithms, tasks, metrics]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    mem_limit: 1024m
+    pids_limit: 32
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+  workorder-dispatch:
+    <<: *runtime
+    build: {context: ./services, dockerfile: algorithms/workorder-dispatch/Dockerfile}
+    image: obv-workorder-dispatch:platform
+    environment: *runtime-env
+    networks: [algorithms, tasks, metrics]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    mem_limit: 1024m
+    pids_limit: 32
+    tmpfs: ["/tmp:size=64m,mode=1777"]
   obv-pcd:
     <<: *runtime
     build: {context: ./services, dockerfile: algorithms/obv-pcd/Dockerfile}

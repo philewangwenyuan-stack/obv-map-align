@@ -85,6 +85,29 @@ pub async fn read(req: Request) -> Result<Payload, Error> {
     if job.version.as_ref().is_some_and(|v| v.len() > 64) || job.inputs.len() > 4 {
         return Err(bad());
     }
+    if matches!(
+        job.algorithm.as_str(),
+        "workface-split" | "workorder-dispatch"
+    ) {
+        let request = job.inputs.remove("request").ok_or_else(bad)?;
+        if !files.is_empty()
+            || !job.inputs.is_empty()
+            || !job.parameters.is_empty()
+            || !planning::valid(&job.algorithm, &request)
+        {
+            return Err(bad());
+        }
+        if request.to_string().len() > 4 << 20 {
+            return Err(Error(413, 1002, "planning request exceeds 4 MiB"));
+        }
+        return Ok(Payload {
+            code: job.algorithm,
+            version: job.version,
+            parameters: request,
+            files,
+            remote: None,
+        });
+    }
     let mut remote = None;
     if job.algorithm == "obv-pcd" && job.inputs.contains_key("access_token") {
         if !files.is_empty()
@@ -212,6 +235,16 @@ impl Payload {
     }
     pub fn build(&self, app: &App, base: &str) -> reqwest::RequestBuilder {
         let client = &app.client;
+        if matches!(self.code.as_str(), "workface-split" | "workorder-dispatch") {
+            let op = if self.code == "workface-split" {
+                "split"
+            } else {
+                "dispatch"
+            };
+            return client
+                .post(format!("{base}/v1/{op}"))
+                .json(&self.parameters);
+        }
         if let Some(mut data) = self.remote.clone() {
             if !self.parameters["resolution_m"].is_null() {
                 data["resolution_m"] = self.parameters["resolution_m"].clone()

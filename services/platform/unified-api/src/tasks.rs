@@ -304,7 +304,10 @@ pub(super) async fn results(State(app): State<App>, h: HeaderMap, Path(id): Path
         fetch(&app.client, &url, &user).await?;
         v["files"] = json!({"model.pcd":format!("/api/obv-pcd/v1/jobs/{remote}/result")});
     } else {
-        let path = if code == "map-align" {
+        let path = if matches!(
+            code.as_str(),
+            "map-align" | "workface-split" | "workorder-dispatch"
+        ) {
             format!("{url}/result")
         } else {
             url
