@@ -1,0 +1,225 @@
+{
+  "workface-split": {
+    "components": 1,
+    "geometry": {
+      "F1-v1-1": {
+        "component": 1,
+        "patches": [
+          [
+            [
+              [
+                0,
+                1
+              ],
+              [
+                4,
+                1
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                0,
+                0
+              ],
+              [
+                0,
+                1
+              ]
+            ]
+          ]
+        ],
+        "segments": [
+          [
+            [
+              0,
+              0.5
+            ],
+            [
+              4,
+              0.5
+            ]
+          ]
+        ]
+      },
+      "F1-v1-2": {
+        "component": 1,
+        "patches": [
+          [
+            [
+              [
+                8,
+                1
+              ],
+              [
+                8,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                1
+              ],
+              [
+                8,
+                1
+              ]
+            ]
+          ]
+        ],
+        "segments": [
+          [
+            [
+              4,
+              0.5
+            ],
+            [
+              8,
+              0.5
+            ]
+          ]
+        ]
+      },
+      "F1-v1-3": {
+        "component": 1,
+        "patches": [
+          [
+            [
+              [
+                12,
+                1
+              ],
+              [
+                12,
+                0
+              ],
+              [
+                8,
+                0
+              ],
+              [
+                8,
+                1
+              ],
+              [
+                12,
+                1
+              ]
+            ]
+          ]
+        ],
+        "segments": [
+          [
+            [
+              8,
+              0.5
+            ],
+            [
+              12,
+              0.5
+            ]
+          ]
+        ]
+      }
+    },
+    "orders": [
+      {
+        "area_m2": 4,
+        "entry": [
+          0,
+          0.5
+        ],
+        "exit": [
+          4,
+          0.5
+        ],
+        "grind_m": 4,
+        "id": "F1-v1-1",
+        "transition_m": 0,
+        "turns": 0
+      },
+      {
+        "area_m2": 4,
+        "entry": [
+          4,
+          0.5
+        ],
+        "exit": [
+          8,
+          0.5
+        ],
+        "grind_m": 4,
+        "id": "F1-v1-2",
+        "transition_m": 0,
+        "turns": 0
+      },
+      {
+        "area_m2": 4,
+        "entry": [
+          8,
+          0.5
+        ],
+        "exit": [
+          12,
+          0.5
+        ],
+        "grind_m": 4,
+        "id": "F1-v1-3",
+        "transition_m": 0,
+        "turns": 0
+      }
+    ],
+    "requires_path_check": true,
+    "valid_area_m2": 12
+  },
+  "workorder-dispatch": {
+    "alerts": [],
+    "held": [],
+    "makespan_s": 24,
+    "mode": "INCREMENTAL",
+    "needs_review": false,
+    "owner_changes": [
+      {
+        "from": "",
+        "id": "large",
+        "to": "A"
+      },
+      {
+        "from": "",
+        "id": "small",
+        "to": "B"
+      }
+    ],
+    "plan_version": "v1",
+    "proposal_only": true,
+    "queues": [
+      {
+        "remaining_area_m2": 0,
+        "robot_id": "A",
+        "sequence": [
+          {
+            "finish_s": 24,
+            "id": "large",
+            "start_s": 0
+          }
+        ]
+      },
+      {
+        "remaining_area_m2": 0,
+        "robot_id": "B",
+        "sequence": [
+          {
+            "finish_s": 16,
+            "id": "small",
+            "start_s": 0
+          }
+        ]
+      }
+    ],
+    "unassigned": []
+  }
+}

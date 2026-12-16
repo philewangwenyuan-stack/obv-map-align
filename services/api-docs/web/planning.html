@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>作业规划工作台 · 高精数字地图</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#17334a;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}header,.bar,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{background:#112f43;color:white;padding:14px 3vw}header b{font-size:19px}header svg{width:30px}header a{color:#bce9eb;text-decoration:none}header button{color:white;background:#25495d;border-color:#517084}
+main{margin:auto;max-width:1680px;padding:20px 3vw}.push{margin-left:auto}button,input,select{font:inherit;border:1px solid #cddae2;background:white;border-radius:7px;padding:8px 11px;color:inherit;min-width:0}
+button{cursor:pointer;font-weight:550}button:hover,button.active{border-color:#008477;background:#e2f6f2;color:#005d56}button:disabled{opacity:.46;cursor:default}.primary{background:#00796d;color:white;border-color:#00796d}.wide{width:100%;margin-top:13px;padding:11px}
+.layout{display:grid;grid-template-columns:310px minmax(0,1fr);gap:16px;align-items:start}section,aside,dialog{border:1px solid #d9e3ea;background:white;border-radius:12px;overflow:hidden}aside,section{box-shadow:0 2px 5px #163f5510}
+.pad{padding:16px}h2{font-size:16px;margin:0 0 12px}h2 span{color:#008579;margin-right:9px}small,label,footer,.muted{font-size:13px;color:#5b7082}input,select{width:100%;margin-top:4px}input:focus{outline:2px solid #58b6aa}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.bar{padding:12px 16px;border-bottom:1px solid #dde7ed}.bar button{padding:6px 10px}
+#map{display:block;width:100%;height:clamp(330px,48vh,650px);touch-action:none;background:#f8fbfc;user-select:none}#map text{font-family:system-ui;pointer-events:none}#map [data-unit]{cursor:pointer}#map circle{cursor:move}
+footer{border-top:1px solid #dce6ec;padding:11px 16px}i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:middle}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:16px;padding:13px 0}#stats div{padding:0 20px;border-right:1px solid #dde7ed}#stats b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+#status{padding:10px 14px;border-radius:7px;background:#e1f2f1;color:#14665f;margin:0 0 15px}#status.error{background:#fff0e7;color:#963814}details{border-top:1px solid #dde7ed;padding:13px 16px}summary{cursor:pointer;font-weight:600}
+#fleet article{background:#f3f7fa;border-radius:8px;margin:10px 0;padding:10px}article button{padding:2px 7px}article input{padding:5px}article .grid{gap:6px}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}th,td{padding:10px 15px;border-bottom:1px solid #e3eaef}th{background:#f6f9fb;color:#486278;font-size:13px;position:sticky;top:0}tbody tr{cursor:pointer}tr.selected,tr:hover{background:#e6f6f2}
+dialog{width:min(400px,94vw);padding:22px}dialog::backdrop{background:#0c263b77}#report{margin-top:16px}.scroll{overflow:auto;max-height:320px}#hint{padding:9px 16px;background:#eef5f9;font-size:13px}#legend{display:flex;gap:14px;flex-wrap:wrap}#coords{font:12px monospace}#loads{padding:0 16px;color:#407078}
+@media(max-width:860px){.layout{grid-template-columns:1fr}main{padding:10px}aside{display:contents}#params{grid-row:2;background:white;border-radius:12px}#robots{grid-row:3;background:white}#stats div{padding:0 6px}#stats b{font-size:16px}#stats small{font-size:11px}header b{font-size:16px}header{gap:6px}#map{height:320px}.bar{gap:6px;padding:10px}.bar button{font-size:13px}header a{font-size:12px}}
+</style></head>
+<body><header><svg viewBox="0 0 30 30" fill="none" stroke="#64dfca" stroke-width="2"><path d="M2 9 15 2 28 9 15 16Z M2 15 15 22 28 15 M2 21 15 28 28 21"/></svg><b>作业规划工作台</b><a class="push" href="/docs" target="_blank" rel="noopener">API 文档 ↗</a><button id="auth">访问凭证</button></header>
+<main><div id="status" role="status">已载入示例楼层。可直接编辑图形，计算时需要平台凭证。</div>
+<div class="layout"><aside>
+<div class="pad" id="params"><h2><span>01</span>作业面拆分</h2>
+<label>作业面编号（含版本）<input id="surface" value="F1-v1" maxlength="96"></label>
+<div class="grid" id="fields" style="margin-top:10px"></div>
+<button class="wide primary" id="split">计算拆分</button></div>
+<details id="robots" open><summary>02　机器人与工单分配</summary>
+<div id="fleet"></div><button id="add">＋ 添加机器人</button>
+<button class="wide primary" id="dispatch" disabled>分配工单</button>
+<p class="muted">按当前拆分结果试排新工单。仅预览，不修改现场计划或下发设备。</p></details></aside>
+<div style="min-width:0"><section id="stats"></section><section>
+<div class="bar"><button data-mode="view" class="active">查看</button><button data-mode="boundary">绘制边界</button><button data-mode="column">添加柱子</button><button id="finish" hidden>闭合边界</button><button id="undo">撤销</button><button id="reset">恢复示例</button><button id="fit" class="push">适应画面</button><button id="minus" aria-label="缩小">−</button><button id="plus" aria-label="放大">＋</button></div>
+<div id="hint"></div><svg id="map" aria-label="作业面平面图，单位米"></svg>
+<footer><div id="legend"></div><label class="push"><input type="checkbox" id="lines" style="width:auto"> 研磨线</label><span id="coords">单位 m</span></footer></section>
+<section id="report"><div class="bar"><b>工单明细</b><button id="save" class="push">导出方案</button><button id="load">导入方案</button><input hidden type="file" id="file" accept=".json"></div>
+<div id="loads"></div><div class="scroll"><table><thead><tr><th>工单</th><th>面积 m²</th><th>研磨 m</th><th>机器人</th><th>顺序</th><th>预计完成</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<p class="muted">工时按直线转场估算。彩色区域表示工单范围，执行前需复核覆盖、绕障和多机避让。更改几何或工艺后请更新作业面版本。</p></div></div></main>
+<dialog id="login"><h2>连接算法平台</h2><select id="scheme"><!--auth--></select><input id="token" type="password" autocomplete="off" placeholder="粘贴访问凭证"><p class="muted">仅在当前页面内存中使用，不会写入导出文件。</p><div class="row"><button id="clear">清除</button><button id="close" class="push">取消</button><button class="primary" id="connect">继续</button></div></dialog>
+<script src="/_docs/planning.js" defer></script></body></html>

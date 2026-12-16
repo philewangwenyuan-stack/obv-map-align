@@ -1,5 +1,6 @@
 //! Same-origin documentation portal. Only configured internal targets are
 //! contacted. Caller credentials terminate at APISIX and are never forwarded.
+mod guides;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -164,7 +165,8 @@ async fn specs(
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
         items.insert(name, spec);
     }
-    for (name, spec) in items {
+    for (name, mut spec) in items {
+        guides::enrich(&name, &mut spec);
         if filter.is_some() {
             doc["info"]["title"] = spec["info"]["title"].clone();
             doc["info"]["version"] = spec["info"]["version"].clone();

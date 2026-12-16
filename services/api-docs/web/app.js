@@ -38,7 +38,10 @@ form.onsubmit = async event => {
       names.set(route.split('/')[2], Object.values(item)[0].tags[0]);
     }
     service.replaceChildren(new Option('全部算法',''));
-    for (const [name,title] of names) service.add(new Option(title,name));
+    if (names.has('v1')) service.add(new Option(names.get('v1'),'v1'));
+    for (const [name,title] of names) {
+      if (name !== 'v1') service.add(new Option(title,name));
+    }
     async function render(name) {
       if (name && !names.has(name)) throw new Error('未找到此服务或无权查看');
       const content = name ? await read('/api/'+name+'/openapi.json') : all;

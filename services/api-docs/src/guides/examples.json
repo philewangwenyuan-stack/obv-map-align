@@ -1,0 +1,455 @@
+{
+  "split": {
+    "strip": {
+      "summary": "长条三等分",
+      "value": {
+        "surface_id": "F1-v1",
+        "polygon": [
+          [
+            0,
+            0
+          ],
+          [
+            12,
+            0
+          ],
+          [
+            12,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "width_m": 1,
+        "overlap": 0,
+        "wall_clearance_m": 0,
+        "max_area_m2": 4
+      }
+    },
+    "column": {
+      "summary": "带柱区域拆分",
+      "value": {
+        "surface_id": "F1-v1",
+        "polygon": [
+          [
+            0,
+            0
+          ],
+          [
+            12,
+            0
+          ],
+          [
+            12,
+            4
+          ],
+          [
+            0,
+            4
+          ]
+        ],
+        "width_m": 1,
+        "overlap": 0,
+        "wall_clearance_m": 0,
+        "max_area_m2": 10,
+        "obstacles": [
+          [
+            [
+              4,
+              1
+            ],
+            [
+              6,
+              1
+            ],
+            [
+              6,
+              3
+            ],
+            [
+              4,
+              3
+            ]
+          ]
+        ]
+      }
+    },
+    "wall": {
+      "summary": "贯穿墙体分区",
+      "value": {
+        "surface_id": "F1-v1",
+        "polygon": [
+          [
+            0,
+            0
+          ],
+          [
+            12,
+            0
+          ],
+          [
+            12,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "width_m": 1,
+        "overlap": 0,
+        "wall_clearance_m": 0,
+        "max_area_m2": 4,
+        "obstacles": [
+          [
+            [
+              5,
+              0
+            ],
+            [
+              7,
+              0
+            ],
+            [
+              7,
+              1
+            ],
+            [
+              5,
+              1
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "dispatch": {
+    "capacity": {
+      "summary": "容量匹配",
+      "value": {
+        "plan_version": "v1",
+        "robots": [
+          {
+            "id": "A",
+            "remaining_area_m2": 6,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          },
+          {
+            "id": "B",
+            "remaining_area_m2": 4,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          }
+        ],
+        "orders": [
+          {
+            "id": "small",
+            "area_m2": 4,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              4,
+              0
+            ],
+            "grind_m": 4
+          },
+          {
+            "id": "large",
+            "area_m2": 6,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              6,
+              0
+            ],
+            "grind_m": 6
+          }
+        ]
+      }
+    },
+    "append": {
+      "summary": "保留已下发工单并追加",
+      "value": {
+        "plan_version": "v1",
+        "robots": [
+          {
+            "id": "A",
+            "remaining_area_m2": 6,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          },
+          {
+            "id": "B",
+            "remaining_area_m2": 4,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          }
+        ],
+        "orders": [
+          {
+            "id": "one",
+            "area_m2": 4,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              4,
+              0
+            ],
+            "grind_m": 4,
+            "status": "DISPATCHED",
+            "robot_id": "A"
+          },
+          {
+            "id": "two",
+            "area_m2": 4,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              4,
+              0
+            ],
+            "grind_m": 4
+          }
+        ]
+      }
+    },
+    "failure": {
+      "summary": "故障后确认释放",
+      "value": {
+        "plan_version": "v1",
+        "robots": [
+          {
+            "id": "A",
+            "remaining_area_m2": 6,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1,
+            "status": "OFFLINE"
+          },
+          {
+            "id": "B",
+            "remaining_area_m2": 4,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          }
+        ],
+        "orders": [
+          {
+            "id": "one",
+            "area_m2": 4,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              4,
+              0
+            ],
+            "grind_m": 4,
+            "robot_id": "A",
+            "status": "RELEASED",
+            "revoke_confirmed": true
+          }
+        ]
+      }
+    },
+    "local": {
+      "summary": "局部优化",
+      "value": {
+        "plan_version": "v1",
+        "robots": [
+          {
+            "id": "A",
+            "remaining_area_m2": 100,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          },
+          {
+            "id": "B",
+            "remaining_area_m2": 100,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          }
+        ],
+        "orders": [
+          {
+            "id": "one",
+            "area_m2": 4,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              4,
+              0
+            ],
+            "grind_m": 4,
+            "status": "ASSIGNED",
+            "robot_id": "A"
+          },
+          {
+            "id": "two",
+            "area_m2": 4,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              4,
+              0
+            ],
+            "grind_m": 4,
+            "status": "ASSIGNED",
+            "robot_id": "A"
+          }
+        ],
+        "mode": "LOCAL_REBALANCE",
+        "min_gain_s": 1
+      }
+    },
+    "global": {
+      "summary": "全局重排",
+      "value": {
+        "plan_version": "v1",
+        "robots": [
+          {
+            "id": "A",
+            "remaining_area_m2": 100,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          },
+          {
+            "id": "B",
+            "remaining_area_m2": 100,
+            "pose": [
+              0,
+              0
+            ],
+            "capabilities": [
+              "grind"
+            ],
+            "grind_mps": 0.25,
+            "travel_mps": 1,
+            "turn_rad_s": 1
+          }
+        ],
+        "orders": [
+          {
+            "id": "one",
+            "area_m2": 4,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              4,
+              0
+            ],
+            "grind_m": 4,
+            "status": "ASSIGNED",
+            "robot_id": "A"
+          },
+          {
+            "id": "two",
+            "area_m2": 4,
+            "entry": [
+              0,
+              0
+            ],
+            "exit": [
+              4,
+              0
+            ],
+            "grind_m": 4,
+            "status": "ASSIGNED",
+            "robot_id": "A"
+          }
+        ],
+        "mode": "GLOBAL_REPLAN",
+        "min_gain_s": 1
+      }
+    }
+  }
+}
