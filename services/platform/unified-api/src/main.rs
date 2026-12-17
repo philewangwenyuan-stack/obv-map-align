@@ -153,7 +153,7 @@ async fn algorithm(State(app): State<App>, h: HeaderMap, Path(code): Path<String
 async fn versions(State(app): State<App>, h: HeaderMap, Path(code): Path<String>) -> Reply {
     let s = User::read(&h)?.service(&app, &code)?;
     ok(
-        json!({"algorithm":code,"versions":[s["algorithm"]["version"]],"default":s["algorithm"]["version"]}),
+        json!({"algorithm":code,"versions":s["algorithm"].get("versions").cloned().unwrap_or_else(||json!([s["algorithm"]["version"]])),"default":s["algorithm"]["version"]}),
     )
 }
 fn setting(name: &str, default: usize, limit: usize) -> usize {

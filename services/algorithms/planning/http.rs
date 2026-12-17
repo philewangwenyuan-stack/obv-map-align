@@ -69,7 +69,7 @@ struct Pool {
     deadline: Duration,
 }
 
-async fn handle(pool: Arc<Pool>, req: Request) -> Response {
+async fn handle(pool: Arc<Pool>, req: Request, v2: bool) -> Response {
     let h = req.headers().clone();
     if rt::owner(&h).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -91,12 +91,17 @@ async fn handle(pool: Arc<Pool>, req: Request) -> Response {
     let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
         return rt::fail(StatusCode::BAD_REQUEST, "invalid JSON");
     };
-    if !planning::valid(NAME, &v) {
+    if !(if v2 {
+        planning::valid_v2(&v)
+    } else {
+        planning::valid(NAME, &v)
+    }) {
         return rt::fail(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid planning fields, limits or ownership",
         );
     }
+    let v = if v2 { json!({"split_v2":v}) } else { v };
     let msg = format!("{v}\n");
     rt::submit(h, move |p| async move {
         let _slot = pool.slots.acquire().await.unwrap();
@@ -178,8 +183,8 @@ async fn main() {
         .route(
             "/v1/jobs/{id}/result",
             get(|h: HeaderMap, Path(id): Path<String>| async move { rt::lookup(&h, &id, true) }),
-        )
-        .route(ROUTE, post(plan))
+        );
+    let app = routes(app)
         .layer(DefaultBodyLimit::max(32 << 20))
         .with_state(pool);
     axum::serve(

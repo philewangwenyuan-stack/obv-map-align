@@ -93,7 +93,11 @@ pub async fn read(req: Request) -> Result<Payload, Error> {
         if !files.is_empty()
             || !job.inputs.is_empty()
             || !job.parameters.is_empty()
-            || !planning::valid(&job.algorithm, &request)
+            || !(if job.algorithm == "workface-split" && job.version.as_deref() == Some("2.0.0") {
+                planning::valid_v2(&request)
+            } else {
+                planning::valid(&job.algorithm, &request)
+            })
         {
             return Err(bad());
         }
@@ -236,6 +240,11 @@ impl Payload {
     pub fn build(&self, app: &App, base: &str) -> reqwest::RequestBuilder {
         let client = &app.client;
         if matches!(self.code.as_str(), "workface-split" | "workorder-dispatch") {
+            if self.code == "workface-split" && self.version.as_deref() == Some("2.0.0") {
+                return client
+                    .post(format!("{base}/v2/split"))
+                    .json(&self.parameters);
+            }
             let op = if self.code == "workface-split" {
                 "split"
             } else {

@@ -8,6 +8,8 @@
 |---|---|---|
 | 全部可见服务 | /docs | /openapi.json |
 | [统一算法与任务](unified-api.md) | /docs/v1 | /api/v1/openapi.json |
+| [作业面拆分 V1 / V2](../services/api-docs/src/guides/workface-split.md) | /docs/workface-split | /api/workface-split/openapi.json |
+| [工单分配与重调度](../services/api-docs/src/guides/workorder-dispatch.md) | /docs/workorder-dispatch | /api/workorder-dispatch/openapi.json |
 | 二维地图配准 | /docs/map-align | /api/map-align/openapi.json |
 | BIM 转点云 | /docs/obv-pcd | /api/obv-pcd/openapi.json |
 | 三维点云配准 | /docs/point-cloud-registration | /api/point-cloud-registration/openapi.json |
@@ -18,9 +20,15 @@
 4. 点击“下载 OpenAPI JSON”可导入 Postman。下载文件不含当前凭证，servers 使用相对路径 `/`，在 Postman 设置目标网关的协议、域名和端口，并单独配置 Bearer Token。
 5. 使用后点击“退出”。令牌只在当前页面使用，关闭 Scalar 授权持久化和遥测。页面退出不会吊销数字平台令牌。复制示例、分享日志或截图前检查是否包含凭证。BIM 请求体中的 access_token 是 BIMBase 的凭证，与平台 JWT 分开使用。
 
+## 作业面拆分版本
+
+在同一页面选择 POST `/api/workface-split/v2/split` 试用自动方向、均衡拆分和隔墙复核。每次最多 4 MiB。V2 必填 `surface_id`、`polygon`、`width_m`、`target_area_m2` 和 `max_area_m2`。有障碍物时须明确提供外扩距离，指定方向时须提供角度。完整规则见[使用指南](../services/api-docs/src/guides/workface-split.md)。
+
+原 POST `/api/workface-split/v1/split` 保留。统一任务默认 1.0.0，显式传 `version` 为 `2.0.0` 才选择 V2。两版共用鉴权和任务查询路径，按响应中的 poll 和 result 取回结果。
+
 ## 生成与聚合
 
-- 统一 API 和三个 Rust 适配层在容器内提供 GET /openapi.json。utoipa 生成路径与数据类型，公共库补充网关前缀、通用任务接口、异步与错误响应。地图的分发器复用原 YAML 描述中的详细字段约束。接口变更仍需同步维护注解、类型和示例。
+- 统一 API 和各算法 Rust 适配层在容器内提供 GET /openapi.json。utoipa 生成路径与数据类型，公共库补充网关前缀、通用任务接口、异步与错误响应。地图的分发器复用原 YAML 描述中的详细字段约束。接口变更仍需同步维护注解、类型和示例。
 - [文档聚合服务](../services/api-docs/src/main.rs) 在启动时读取只读的 [服务清单](../gateway/apisix/services)，只收录 openapi 为 true 的条目。聚合请求并发读取可见服务的当前规范，按服务名隔离组件引用。用户令牌不会被聚合器转发到各算法服务。
 - 数字平台 JWT 走原有登录和权限校验，展示启用 digital_jwt 的服务。兼容 API Key 的部署按服务 clients 白名单过滤。当前 JWT 权限按平台既有规则执行，未新增逐用户的算法授权表。
 - [Scalar 前端](../services/api-docs/web) 由独立镜像提供。构建时获取固定版 @scalar/api-reference 1.88.0，验证 SHA-256，保留 MIT 许可。浏览器只访问同源资源。升级版本需同时更新校验值并回归授权与在线调试。

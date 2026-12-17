@@ -1,13 +1,14 @@
 # 叠加配置：Docker Compose 会自动与 compose.yaml 合并。
 # 放在这里而不是改 compose.yaml，是为了在源码更新/还原时保留本地部署差异。
 services:
-  # 原 compose.yaml 把 Grafana 硬编码为 127.0.0.1:3000，
-  # 但宿主 3000 已被 new-api 容器占用（0.0.0.0:3000），改用 3001。
+  gateway:
+    ports: !reset []
   grafana:
-    ports: !override
-      - "${OBV_GRAFANA_BIND:-127.0.0.1}:${OBV_GRAFANA_PORT:-3001}:3000"
+    ports: !reset []
     environment:
-      # 界面语言：简体中文（镜像内置 zh-Hans / zh-Hant 语言包）。
+      GF_SERVER_ROOT_URL: "https://${OBV_PUBLIC_DOMAIN:?set OBV_PUBLIC_DOMAIN}:${OBV_PUBLIC_PORT:-8443}/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_COOKIE_SECURE: "true"
       GF_USERS_DEFAULT_LANGUAGE: "${OBV_GRAFANA_LANG:-zh-Hans}"
   sync:
     environment:
@@ -35,7 +36,24 @@ services:
       driver: json-file
       options: {max-size: "10m", max-file: "5"}
 
-  # 内网穿透：把内网 Caddy 的 8443 转发到公网服务器的 8443（方案 B）
+  # Independent LAN listener. Do not share writable Caddy data with the FRP endpoint.
+  caddy-lan:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      gateway: {condition: service_healthy}
+    ports:
+      - "${OBV_HTTPS_BIND:-127.0.0.1}:${OBV_PUBLIC_PORT:-8443}:443"
+    environment:
+      OBV_PUBLIC_DOMAIN: "${OBV_PUBLIC_DOMAIN:?set OBV_PUBLIC_DOMAIN}"
+    volumes:
+      - ./local/caddy/Caddyfile.lan:/etc/caddy/Caddyfile:ro
+      - ./secrets/tls:/certs:ro
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+
+  # FRP targets caddy:443 only.
   frpc:
     image: fatedier/frpc:v0.61.1
     restart: unless-stopped

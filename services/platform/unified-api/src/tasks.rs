@@ -167,7 +167,14 @@ async fn observe(app: App, id: String, base: String, code: String, remote: Strin
 async fn start(app: App, user: User, source: Arc<Source>, parent: Option<String>) -> Reply {
     let p = &source.payload;
     let service = user.service(&app, &p.code)?;
-    let version = &service["algorithm"]["version"];
+    let version = if p.code == "workface-split" && p.version.as_deref() == Some("2.0.0") {
+        service["algorithm"]["versions"]
+            .as_array()
+            .and_then(|list| list.iter().find(|x| **x == "2.0.0"))
+            .ok_or(Error(400, 2002, "version unavailable"))?
+    } else {
+        &service["algorithm"]["version"]
+    };
     if p.version.as_ref().is_some_and(|v| version != v) {
         return Err(Error(400, 2002, "version unavailable"));
     }

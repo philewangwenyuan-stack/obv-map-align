@@ -14,7 +14,6 @@
 param(
     [string]$Domain = '',
     [string]$JwtToken = '',
-    [int]$LocalPort = 0,
     [int]$PublicPort = 0
 )
 
@@ -46,7 +45,7 @@ try {
         }
     }
     if (-not $Domain) { $Domain = $settings['OBV_PUBLIC_DOMAIN'] }
-    if (-not $LocalPort) { $LocalPort = [int]($settings['OBV_PORT'] ?? 8765) }
+    $lan = $settings['OBV_HTTPS_BIND'] ?? '127.0.0.1'
     if (-not $PublicPort) { $PublicPort = [int]($settings['OBV_PUBLIC_PORT'] ?? 8443) }
     $publicBase = if ($PublicPort -eq 443) { "https://$Domain" } else { "https://${Domain}:$PublicPort" }
 
@@ -80,18 +79,36 @@ try {
     }
 
     Write-Host '== 3. 内网入口 =='
-    Check "本机 :$LocalPort/health" {
-        $response = Invoke-RestMethod "http://127.0.0.1:$LocalPort/health" -TimeoutSec 10
+    $direct = @('--noproxy','*','--resolve',"${Domain}:${PublicPort}:$lan",'-m','10')
+    Check "LAN HTTPS /health" {
+        $response = curl.exe @direct -fsS "$publicBase/health" | ConvertFrom-Json
         if ($response.status -ne 'ok') { throw "status=$($response.status)" }
         'status=ok'
     }
     Check '无凭证应被拒绝' {
-        $code = curl.exe -sS -o NUL -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$LocalPort/api/map-align/v1/align" 2>$null
+        $code = curl.exe @direct -sS -o NUL -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$publicBase/api/map-align/v1/align" 2>$null
         if ($code -ne '401') { throw "期望 401，实际 $code" }
         "HTTP $code"
     }
 
+    Check 'LAN Grafana HTTPS' {
+        $health = curl.exe @direct -fsS "$publicBase/grafana/api/health" | ConvertFrom-Json
+        if ($health.database -ne 'ok') { throw 'Grafana unavailable' }
+        'database=ok'
+    }
+    Check 'No HTTP port publications' {
+        $ports = docker compose --profile monitoring ps --format '{{.Ports}}'
+        if ($LASTEXITCODE -or ($ports -match ':(8765|3001|9080|9180|6379|2379)->')) { throw 'Check port bindings' }
+        'OK'
+    }
+
     if ($Domain) {
+        $wan = @('--noproxy','*','--connect-to',"${Domain}:${PublicPort}:$($settings['OBV_FRP_SERVER']):$PublicPort")
+        Check 'Public Grafana blocked' {
+            $code = curl.exe @wan -sS -o NUL -w '%{http_code}' -m 15 "$publicBase/grafana/api/health"
+            if ($code -ne '404') { throw "Unexpected HTTP $code" }
+            'HTTP 404'
+        }
         Write-Host "== 4. 公网入口 ($publicBase) =="
         Check 'DNS 解析' {
             $records = Resolve-DnsName $Domain -Type A -ErrorAction Stop | Where-Object { $_.IPAddress }
@@ -99,14 +116,14 @@ try {
             ($records | ForEach-Object { $_.IPAddress }) -join ', '
         }
         Check '公网 /health' {
-            $result = curl.exe -sS -o NUL -w '%{http_code} %{ssl_verify_result}' -m 20 "$publicBase/health" 2>$null
+            $result = curl.exe @wan -sS -o NUL -w '%{http_code} %{ssl_verify_result}' -m 20 "$publicBase/health" 2>$null
             $parts = ($result -split '\s+')
             if ($parts[0] -ne '200') { throw "HTTP $($parts[0])" }
             if ($parts[1] -ne '0') { throw "证书校验失败 code=$($parts[1])" }
             'HTTP 200，证书校验通过'
         }
         Check '响应头无代理标识' {
-            $headers = (curl.exe -sS -D - -o NUL -m 20 "$publicBase/health" 2>&1) -join "`n"
+            $headers = (curl.exe @wan -sS -D - -o NUL -m 20 "$publicBase/health" 2>&1) -join "`n"
             foreach ($leak in @('Via:', 'Server:')) {
                 if ($headers -match "(?m)^$leak") { throw "响应头泄露 $leak" }
             }
@@ -129,7 +146,7 @@ try {
                 $body = '{"reference":{"pgm_name":"a.pgm","pgm_base64":"","yaml_text":""},"moving":{"pgm_name":"b.pgm","pgm_base64":"","yaml_text":""},"reference_grid_pose_in_obv":{"x_m":0,"y_m":0,"yaw_rad":0}}'
                 $file = Join-Path ([IO.Path]::GetTempPath()) 'verify-body.json'
                 [IO.File]::WriteAllText($file, $body, (New-Object Text.UTF8Encoding($false)))
-                $code = curl.exe -sS -o NUL -w '%{http_code}' -H "Authorization: Bearer $JwtToken" -H 'Content-Type: application/json' --data-binary "@$file" -m 60 "$publicBase/api/map-align/v1/align" 2>$null
+                $code = curl.exe @wan -sS -o NUL -w '%{http_code}' -H "Authorization: Bearer $JwtToken" -H 'Content-Type: application/json' --data-binary "@$file" -m 60 "$publicBase/api/map-align/v1/align" 2>$null
                 # 400/422 说明鉴权已通过（业务参数故意非法）
                 if ($code -in @('401', '404')) { throw "鉴权失败 HTTP $code" }
                 "鉴权通过（HTTP $code）"

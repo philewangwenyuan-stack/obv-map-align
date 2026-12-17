@@ -26,7 +26,7 @@ pub(super) async fn spec() -> Json<Value> {
     doc["paths"]["/api/v1/tasks/{id}/progress"]["get"] = progress;
     let task = json!({"type":"object","required":["algorithm","inputs"],"properties":{
     "algorithm":{"type":"string","enum":["map-align","obv-pcd","point-cloud-registration","workface-split","workorder-dispatch"]},
-    "version":{"type":"string","description":"省略使用已部署版本"},
+    "version":{"type":"string","description":"作业面拆分默认 1.0.0，使用 V2 请传 2.0.0。其他算法省略使用已部署版本"},
     "inputs":{"type":"object","description":"拆分和调度传 request 对象，最多 4 MiB。其他算法文件名字段对应 Base64 字符串。BIM 也支持 access_token 与 manifest_urn 或 viewing。"},
     "parameters":{"type":"object","description":"算法专用参数，通过算法详情查询"}
     }});

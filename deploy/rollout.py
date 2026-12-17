@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import ssl
+import socket
 import subprocess
 import time
 from urllib.parse import urlsplit
@@ -31,18 +32,21 @@ def check_tls(domain):
             "TLS hostname mismatch")
 
 
-def probe(host, port, secure=False):
-    client = http.client.HTTPSConnection if secure else http.client.HTTPConnection
+def probe(host, port, address, grafana_status):
     paths = [("GET", "/api/" + p.stem + "/health", 200)
              for p in Path("gateway/apisix/services").glob("*.json")]
+    paths.append(("GET", "/grafana/api/health", grafana_status))
     paths += [("POST", "/api/map-align/v1/align", 401),
               ("POST", "/api/obv-pcd/v1/convert", 401),
               ("POST", "/api/point-cloud-registration/v1/align", 401),
               ("GET", "/api/point-cloud-registration/v1/jobs/42", 401)]
     for method, path, expected in paths:
         for attempt in range(20):
-            conn = client(host, port, timeout=5)
+            conn = http.client.HTTPSConnection(host, port, timeout=5)
             try:
+                # Pin the destination while retaining SNI and hostname verification.
+                with socket.create_connection((address, port), timeout=5) as raw:
+                    conn.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
                 conn.request(method, path)
                 status = conn.getresponse().status
                 if status == expected:
@@ -79,19 +83,22 @@ def main():
     require(domain != "obv.example.com" and remote["OBV_FRP_SERVER"] != "203.0.113.10",
             "Replace example settings")
     plan = services["point-cloud-registration"]["environment"]
-    workers = int(plan["PCD_WORKERS"])
-    threads = [int(v) for v in plan["PCD_THREADS"].split(",")]
-    require(1 <= workers <= 8 and len(threads) in (1, workers)
+    workers = int(plan.get("PCD_WORKERS") or 0)
+    threads = [int(v) for v in plan.get("PCD_THREADS", "").split(",") if v]
+    require((not plan.get("PCD_WORKERS") or 1 <= workers <= 8)
+            and (not workers or len(threads) in (0, 1, workers))
             and all(1 <= n <= 16 for n in threads), "Invalid PCD_WORKERS or PCD_THREADS")
     if not services["obv-pcd"]["environment"].get("BIMBASE_URL"):
         print("BIMBASE_URL unset: BIMBase Viewing unavailable")
+    for name in ("gateway", "grafana"):
+        require(not services[name].get("ports"), f"{name} should not publish HTTP ports")
+    binding = services["caddy-lan"]["ports"][0]
+    require(int(binding["published"]) == port, "LAN and FRP HTTPS ports differ")
     print("Preflight OK")
     if args.apply:
         subprocess.run(COMPOSE + ["up", "-d", "--build"], check=True)
-        binding = services["gateway"]["ports"][0]
-        host = binding.get("host_ip") or "127.0.0.1"
-        probe("127.0.0.1" if host == "0.0.0.0" else host, int(binding["published"]))
-        probe(domain, port, True)
+        probe(domain, port, binding["host_ip"], 200)
+        probe(domain, port, remote["OBV_FRP_SERVER"], 404)
 
 
 if __name__ == "__main__":

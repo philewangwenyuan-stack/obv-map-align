@@ -49,3 +49,39 @@ for angle in [0, 17, 45, 90, -32]:
 split(floor, [floor], bad=True)
 split([[0,0],[1,1],[0,1],[1,0]], bad=True)
 print('geometry regression OK')
+
+
+def split_v2(poly, bad=False, **params):
+    request = dict(surface_id='new', polygon=poly, width_m=1, overlap=0,
+                   wall_clearance_m=0, target_area_m2=50, max_area_m2=60)
+    request.update(params)
+    p = subprocess.run([sys.argv[1]], input=json.dumps({'split_v2': request}),
+                       capture_output=True, text=True, timeout=10)
+    r = json.loads(p.stdout)
+    if bad:
+        assert p.returncode == 2 and 'error' in r
+        return
+    assert p.returncode == 0 and r['requires_path_check'], r
+    assert math.isclose(r['valid_area_m2'], sum(o['area_m2'] for o in r['orders']))
+    for o in r['orders']:
+        assert 0 < o['area_m2'] <= request['max_area_m2']+1e-8
+        lines = r['geometry'][o['id']]['segments']
+        assert o['turns'] == len(lines)-1
+        assert math.isclose(o['grind_m'],sum(math.dist(a,b) for a,b in lines))
+        assert math.isclose(o['transition_m'],sum(math.dist(a[1],b[0]) for a,b in zip(lines,lines[1:])))
+    return r
+
+
+for w,h in [(201,1),(1,201)]:
+    r = split_v2(rect(0,0,w,h),direction_mode='FIXED',angle_deg=0)
+    assert len(r['orders']) == 4 and all(50 <= o['area_m2'] <= 51 for o in r['orders'])
+assert split_v2(rect(0,0,2,14),direction_mode='AUTO')['selected_angle_deg'] == 90
+assert split_v2(rect(0,0,2,14),direction_mode='LONG_EDGE')['selected_angle_deg'] == 90
+for angle in [-32,0,17,45,90]:
+    r = split_v2(floor, obstacles=[column], obstacle_clearance_m=0,
+                 direction_mode='FIXED', angle_deg=angle,target_area_m2=5,max_area_m2=6)
+    assert r['selected_angle_deg']==angle and math.isclose(r['valid_area_m2'],36)
+for invalid in [dict(direction_mode='FIXED'),dict(obstacles=[column]),dict(angle_deg=0),
+                dict(max_area_m2=40),dict(min_area_m2=55),dict(width_m=0)]:
+    split_v2(floor,bad=True,**invalid)
+print('V2 area, tail, directions, obstacles and validation OK')

@@ -205,7 +205,11 @@ async fn asset(Path(file): Path<String>) -> Response {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let mut services = BTreeMap::new();
-    for path in std::fs::read_dir("/manifests").unwrap() {
+    for path in std::fs::read_dir(
+        std::env::var("DOCS_MANIFEST_DIR").unwrap_or_else(|_| "/manifests".into()),
+    )
+    .unwrap()
+    {
         let path = path.unwrap().path();
         if path.extension().is_none_or(|e| e != "json") {
             continue;
@@ -242,7 +246,11 @@ async fn main() {
             r
         })).with_state(app);
     axum::serve(
-        tokio::net::TcpListener::bind("0.0.0.0:8080").await.unwrap(),
+        tokio::net::TcpListener::bind(
+            std::env::var("DOCS_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into()),
+        )
+        .await
+        .unwrap(),
         router,
     )
     .await

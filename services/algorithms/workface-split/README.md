@@ -1,5 +1,13 @@
 # 作业面拆分
 
+## V2 面积均衡与复核
+
+直连 POST `/api/workface-split/v2/split`，或在统一任务顶层传 `"version":"2.0.0"`。省略版本及显式 1.0.0 继续走 V1。两版共享鉴权、资源队列和 v1/jobs 查询下载路径。[中文指南与条件必填规则](../../api-docs/src/guides/workface-split.md) · [实测请求](../../api-docs/src/guides/examples.json) 中的 splitV2。CLI 使用 `{"split_v2":请求对象}`，HTTP 直接传请求对象。
+
+V2 对每个连通域按扫描顺序将相邻片区划为连续组，通过动态规划最小化面积偏差和小单惩罚。目标允许浮动，最大面积保持硬约束。可选通行筛查使用半通行宽度内缩和相邻接缝长度，不保证真实路径可行。返回的 orders 保持调度兼容。更换版本必须更换 surface_id 并保留历史工单。
+
+## V1 兼容接口
+
 通过[统一任务 API](../../../docs/unified-api.md)提交以下 JSON。也可直接向网关 `POST /api/workface-split/v1/split` 发送其中的 `inputs.request`。网关使用 Bearer，直连接口默认同步，加 `Prefer: respond-async` 后按 202 的 poll 查询并在完成后取 result。结果通常保留 15 分钟。CLI 从标准输入读取同一请求对象，向标准输出写入结果 JSON。容器用 Rust 1.88 管理 C++20 和 GEOS Worker。
 
 ```json

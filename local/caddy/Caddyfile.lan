@@ -1,0 +1,42 @@
+{
+	admin off
+	# 公网走 frp 隧道：外网 443 → 内网 Caddy 443。
+	# 证书为固定证书，关闭自动 ACME（更换域名时同步替换 /certs 下的证书）。
+	auto_https off
+}
+
+# 对外地址由 .env 的 OBV_PUBLIC_DOMAIN 注入，默认 https://<domain>（标准 443）
+https://{$OBV_PUBLIC_DOMAIN} {
+	tls /certs/fullchain.pem /certs/privkey.pem
+
+	encode zstd gzip
+
+	redir /grafana /grafana/ 308
+	handle /grafana/* {
+		reverse_proxy grafana:3000
+	}
+
+	reverse_proxy gateway:9080 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+		# 不向客户端暴露反向代理软件标识
+		header_down -Via
+		header_down -Server
+	}
+
+	# 访问日志：公网来源与异常排查
+	log {
+		output stdout
+		format console
+	}
+
+	header {
+		-Server
+		# Caddy 在代理响应写出后追加 Via，必须在站点级删除
+		-Via
+		# frp 只转发 TCP，且公网端口非 443；不要向客户端宣告不可用的 HTTP/3
+		-Alt-Svc
+		X-Content-Type-Options nosniff
+		Strict-Transport-Security "max-age=7776000"
+	}
+}

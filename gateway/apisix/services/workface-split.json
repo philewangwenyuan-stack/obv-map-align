@@ -4,7 +4,8 @@
   "openapi": true,
   "target": "workface-split:8080",
   "paths": [
-    "/v1/split"
+    "/v1/split",
+    "/v2/split"
   ],
   "health": "/health",
   "clients": [
@@ -18,8 +19,9 @@
   "algorithm": {
     "title": "作业面拆分",
     "version": "1.0.0",
+    "versions": ["1.0.0", "2.0.0"],
     "inputs": {
-      "request": "JSON 对象，含 surface_id、polygon 和可选 obstacles"
+      "request": "默认 1.0.0。指定 2.0.0 时必填 surface_id、polygon、width_m、target_area_m2、max_area_m2"
     },
     "parameters": {}
   }

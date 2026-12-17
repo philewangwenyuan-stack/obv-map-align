@@ -1,4 +1,122 @@
 {
+  "splitV2": {
+    "simpleV2": {
+      "summary": "自动选向 · 4 平方米单条带",
+      "value": {
+        "surface_id": "F2",
+        "polygon": [
+          [
+            0,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            4,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "width_m": 1,
+        "overlap": 0,
+        "wall_clearance_m": 0,
+        "target_area_m2": 4,
+        "max_area_m2": 5
+      }
+    },
+    "balanced": {
+      "summary": "固定方向 · 目标 40 平方米，均衡为两张 42 平方米",
+      "value": {
+        "surface_id": "Hall-v2",
+        "polygon": [
+          [
+            0,
+            0
+          ],
+          [
+            14,
+            0
+          ],
+          [
+            14,
+            6
+          ],
+          [
+            0,
+            6
+          ]
+        ],
+        "width_m": 1,
+        "overlap": 0,
+        "wall_clearance_m": 0,
+        "target_area_m2": 40,
+        "max_area_m2": 50,
+        "direction_mode": "FIXED",
+        "angle_deg": 0,
+        "min_passage_width_m": 1,
+        "min_strip_length_m": 2
+      }
+    },
+    "narrow": {
+      "summary": "沿长边 · 隔墙两侧的小片区复核",
+      "value": {
+        "surface_id": "Wall-v2",
+        "polygon": [
+          [
+            0,
+            0
+          ],
+          [
+            10,
+            0
+          ],
+          [
+            10,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "obstacles": [
+          [
+            [
+              1,
+              0
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              1,
+              2
+            ]
+          ]
+        ],
+        "obstacle_clearance_m": 0,
+        "width_m": 1,
+        "overlap": 0,
+        "wall_clearance_m": 0,
+        "target_area_m2": 16,
+        "max_area_m2": 20,
+        "min_area_m2": 4,
+        "direction_mode": "LONG_EDGE",
+        "min_passage_width_m": 1.2,
+        "min_strip_length_m": 2
+      }
+    }
+  },
   "split": {
     "strip": {
       "summary": "长条三等分",

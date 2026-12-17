@@ -85,6 +85,12 @@ pub fn enrich(name: &str, doc: &mut Value) {
     let planner = name.starts_with("work");
     if planner || name == "v1" {
         let examples: Value = serde_json::from_str(include_str!("examples.json")).unwrap();
+        if name == "workface-split" && doc["paths"].get("/api/workface-split/v2/split").is_some() {
+            let media = &mut doc["paths"]["/api/workface-split/v2/split"]["post"]["requestBody"]
+                ["content"]["application/json"];
+            media.as_object_mut().unwrap().remove("example");
+            media["examples"] = examples["splitV2"].clone();
+        }
         let (path, cases) = match name {
             "workface-split" => ("/api/workface-split/v1/split", examples["split"].clone()),
             "workorder-dispatch" => (
@@ -94,6 +100,7 @@ pub fn enrich(name: &str, doc: &mut Value) {
             _ => (
                 "/api/v1/tasks",
                 json!({
+                    "balanced":{"summary":"V2 均衡拆分","value":{"algorithm":"workface-split","version":"2.0.0","inputs":{"request":examples["splitV2"]["balanced"]["value"]}}},
                     "split":{"summary":"带柱区域拆分","value":{"algorithm":"workface-split","inputs":{"request":examples["split"]["column"]["value"]}}},
                     "dispatch":{"summary":"容量匹配","value":{"algorithm":"workorder-dispatch","inputs":{"request":examples["dispatch"]["capacity"]["value"]}}}
                 }),
@@ -113,8 +120,9 @@ pub fn enrich(name: &str, doc: &mut Value) {
             response["description"] = json!(format!("场景示例「{label}」的实际计算结果"));
             response["content"]["application/json"]["example"] = results[name].clone();
             doc["paths"][path]["post"]["responses"]["200"] = response.clone();
-            doc["paths"][format!("/api/{name}/v1/jobs/{{id}}/result")]["get"]["responses"]["200"] =
-                response;
+            let job = &mut doc["paths"][format!("/api/{name}/v1/jobs/{{id}}/result")]["get"]
+                ["responses"]["200"];
+            job["content"]["application/json"]["example"] = results[name].clone();
         }
     }
     if name == "map-align" {

@@ -13,7 +13,7 @@ import sync
 
 base = os.environ.get("REG_HOST", "http://127.0.0.1:18765").rstrip("/")
 jwt = os.environ.get("OBV_ACCESS_TOKEN")
-headers = {"Authorization": "Bearer " + jwt} if jwt else {"X-API-Key": os.environ["OBV_API_KEY"]}
+headers = {"Authorization": "Bearer " + jwt} if jwt else {"X-API-Key": os.getenv("OBV_API_KEY","")}
 
 
 def request(path, credentials=headers):
@@ -50,13 +50,13 @@ def refs(doc, item):
             refs(doc, part)
 
 
-def operations(doc):
+def operations(doc, bearer=None):
     refs(doc, doc)
     assert not any(service in json.dumps(doc) for service in
                    ("map-align:8765", "obv-pcd:8080", "point-cloud-registration:8080"))
     assert doc["openapi"].startswith("3.1.")
     assert doc["servers"] == [{"url": "/"}]
-    assert doc["security"] == [{"DigitalBearer" if jwt else "ApiKey": []}]
+    assert doc["security"] == [{"DigitalBearer" if (jwt if bearer is None else bearer) else "ApiKey": []}]
     operations = set()
     ids = set()
     for path, item in doc["paths"].items():
@@ -92,28 +92,31 @@ def operations(doc):
     return operations
 
 
-assert b"credential" in request("/docs", {})
-assert len(request("/_docs/scalar.js", {})) > 100000
-protected("/openapi.json")
-all_ops = operations(request("/openapi.json"))
-expected = set()
-for path in sorted((root / "gateway/apisix/services").glob("*.json")):
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    if not manifest.get("openapi"):
-        continue
-    name = manifest["name"]
-    prefix = "/api/" + name
-    protected(prefix + "/openapi.json")
-    assert b"credential" in request("/docs/" + name, {})
-    local = {(prefix + manifest["health"], "get")}
-    for _, endpoint in sync.endpoints(manifest):
-        for uri in endpoint["paths"]:
-            uri = re.sub(r":(\w+)", r"{\1}", uri)
-            for method in endpoint["methods"]:
-                local.add((prefix + uri, method.lower()))
-    actual = operations(request(prefix + "/openapi.json"))
-    assert actual == local, actual ^ local
-    print(name, len(actual))
-    expected.update(local)
-assert expected == all_ops, expected ^ all_ops
-print("PASS", len(all_ops), "operations")
+if __name__ == "__main__":
+    if not jwt and not os.getenv("OBV_API_KEY"):
+        raise SystemExit("Set OBV_ACCESS_TOKEN or OBV_API_KEY")
+    assert b"credential" in request("/docs", {})
+    assert len(request("/_docs/scalar.js", {})) > 100000
+    protected("/openapi.json")
+    all_ops = operations(request("/openapi.json"))
+    expected = set()
+    for path in sorted((root / "gateway/apisix/services").glob("*.json")):
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        if not manifest.get("openapi"):
+            continue
+        name = manifest["name"]
+        prefix = "/api/" + name
+        protected(prefix + "/openapi.json")
+        assert b"credential" in request("/docs/" + name, {})
+        local = {(prefix + manifest["health"], "get")}
+        for _, endpoint in sync.endpoints(manifest):
+            for uri in endpoint["paths"]:
+                uri = re.sub(r":(\w+)", r"{\1}", uri)
+                for method in endpoint["methods"]:
+                    local.add((prefix + uri, method.lower()))
+        actual = operations(request(prefix + "/openapi.json"))
+        assert actual == local, actual ^ local
+        print(name, len(actual))
+        expected.update(local)
+    assert expected == all_ops, expected ^ all_ops
+    print("PASS", len(all_ops), "operations")

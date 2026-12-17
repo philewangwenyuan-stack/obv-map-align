@@ -21,6 +21,8 @@
 
 向同一任务入口发送 JSON，在 `inputs.request` 内传算法对象，最多 4 MiB。两个服务分别注册，均不依赖进程中最近一次拆分。
 
+作业面拆分保留默认版本 `1.0.0`。新任务在顶层显式传 `"version":"2.0.0"`，将 [V2 参数](../services/api-docs/src/guides/workface-split.md) 放入 `inputs.request`。重试沿用原版本。V2 的复核提示需要结合几何结果处理。
+
 1. 提交 [workface-split](../services/algorithms/workface-split/README.md)，取回 `data.result.orders` 和几何信息。
 2. 将工单数组、机器人和原计划版本交给 [workorder-dispatch](../services/algorithms/workorder-dispatch/README.md)。已有工单必须按原队列顺序附带状态与机器人归属。默认仅增量追加。
 3. 从结果检查 `queues`、`owner_changes`、`alerts` 和 `unassigned`。应用前须由数字平台原子核对 `plan_version`。重试使用旧输入，不会读取最新状态。

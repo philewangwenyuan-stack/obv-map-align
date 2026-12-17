@@ -95,6 +95,101 @@ pub struct Dispatch {
     /// 距上次应用局部优化的秒数。缺省表示不在冷却期。
     since_rebalance_s: Option<f64>,
 }
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SplitV2 {
+    /// 作业面版本标识，最多 96 字节，几何、算法或工艺改变时换新标识
+    surface_id: String,
+    /// 米制 XY 外边界，至少三个顶点，所有环最多 4096 个顶点
+    polygon: Vec<[f64; 2]>,
+    /// 禁施工多边形，默认空，最多 256 个
+    obstacles: Option<Vec<Vec<[f64; 2]>>>,
+    /// 设备有效研磨宽度（米）
+    #[schema(minimum = 0.01, maximum = 100)]
+    width_m: f64,
+    /// 相邻扫描带期望重叠比例
+    #[schema(default = 0.1, minimum = 0, maximum = 0.95)]
+    overlap: Option<f64>,
+    /// 墙边施工内缩距离（米），不代表机身净空
+    #[schema(default = 0.05, minimum = 0, maximum = 100)]
+    wall_clearance_m: Option<f64>,
+    /// 障碍物外扩距离（米），有障碍物时必填，允许明确传 0
+    #[schema(minimum = 0, maximum = 100)]
+    obstacle_clearance_m: Option<f64>,
+    /// AUTO 自动比较方向（默认），LONG_EDGE 沿最长边，FIXED 指定角度
+    direction_mode: Option<String>,
+    /// 仅 FIXED 时必填，从 X 正方向逆时针计度
+    #[schema(minimum=-360,maximum=360)]
+    angle_deg: Option<f64>,
+    /// 期望每单面积（平方米），可适度超出目标，不超过最大值
+    #[schema(minimum = 0.01, maximum = 10000000)]
+    target_area_m2: f64,
+    /// 每单面积硬上限（平方米），不得小于目标
+    #[schema(minimum = 0.01, maximum = 10000000)]
+    max_area_m2: f64,
+    /// 最小期望面积（平方米），大于零且不超过目标，默认目标的 20%
+    min_area_m2: Option<f64>,
+    /// 最小通行宽度（米），大于零，省略则未校验
+    min_passage_width_m: Option<f64>,
+    /// 最小有效研磨线段长度（米），大于零，省略则未校验
+    min_strip_length_m: Option<f64>,
+}
+
+fn valid_split(s: Split) -> bool {
+    let cap = s.max_area_m2.unwrap_or(100.);
+    return id(&s.surface_id)
+        && s.surface_id.len() <= 96
+        && s.obstacles.len() <= 256
+        && s.polygon.len() + s.obstacles.iter().map(Vec::len).sum::<usize>() <= 4096
+        && std::iter::once(&s.polygon)
+            .chain(&s.obstacles)
+            .all(|p| p.len() >= 3 && p.iter().all(xy))
+        && (0.01..=100.).contains(&s.width_m.unwrap_or(0.8))
+        && (0.0..=0.95).contains(&s.overlap.unwrap_or(0.1))
+        && (0.01..=1e7).contains(&cap)
+        && (0.01..=cap).contains(&s.target_area_m2.unwrap_or(cap))
+        && [s.wall_clearance_m, s.obstacle_clearance_m]
+            .iter()
+            .all(|v| (0.0..=100.).contains(&v.unwrap_or(0.)))
+        && s.angle_deg.unwrap_or(0.).abs() <= 360.;
+}
+pub fn valid_v2(v: &Value) -> bool {
+    if !v.is_object() {
+        return false;
+    }
+    let Ok(s) = serde_json::from_value::<SplitV2>(v.clone()) else {
+        return false;
+    };
+    let fixed = s.direction_mode.as_deref() == Some("FIXED");
+    if !matches!(
+        s.direction_mode.as_deref(),
+        None | Some("AUTO" | "LONG_EDGE" | "FIXED")
+    ) || fixed != s.angle_deg.is_some()
+        || (s.obstacles.as_ref().is_some_and(|x| !x.is_empty()) && s.obstacle_clearance_m.is_none())
+        || s.min_area_m2
+            .is_some_and(|a| a <= 0. || a > s.target_area_m2)
+        || [s.min_passage_width_m, s.min_strip_length_m]
+            .into_iter()
+            .flatten()
+            .any(|x| x <= 0. || x > 1e9)
+        || v.as_object().unwrap().values().any(Value::is_null)
+    {
+        return false;
+    }
+    valid_split(Split {
+        surface_id: s.surface_id,
+        polygon: s.polygon,
+        obstacles: s.obstacles.unwrap_or_default(),
+        width_m: Some(s.width_m),
+        overlap: s.overlap,
+        wall_clearance_m: s.wall_clearance_m,
+        obstacle_clearance_m: s.obstacle_clearance_m,
+        angle_deg: s.angle_deg,
+        target_area_m2: Some(s.target_area_m2),
+        max_area_m2: Some(s.max_area_m2),
+    })
+}
+
 fn id(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 128
 }
@@ -109,22 +204,7 @@ pub fn valid(code: &str, v: &Value) -> bool {
         let Ok(s) = serde_json::from_value::<Split>(v.clone()) else {
             return false;
         };
-        let cap = s.max_area_m2.unwrap_or(100.);
-        return id(&s.surface_id)
-            && s.surface_id.len() <= 96
-            && s.obstacles.len() <= 256
-            && s.polygon.len() + s.obstacles.iter().map(Vec::len).sum::<usize>() <= 4096
-            && std::iter::once(&s.polygon)
-                .chain(&s.obstacles)
-                .all(|p| p.len() >= 3 && p.iter().all(xy))
-            && (0.01..=100.).contains(&s.width_m.unwrap_or(0.8))
-            && (0.0..=0.95).contains(&s.overlap.unwrap_or(0.1))
-            && (0.01..=1e7).contains(&cap)
-            && (0.01..=cap).contains(&s.target_area_m2.unwrap_or(cap))
-            && [s.wall_clearance_m, s.obstacle_clearance_m]
-                .iter()
-                .all(|v| (0.0..=100.).contains(&v.unwrap_or(0.)))
-            && s.angle_deg.unwrap_or(0.).abs() <= 360.;
+        return valid_split(s);
     }
     if ["orders", "robots"].iter().any(|k| {
         v[*k].as_array().is_none_or(|items| {

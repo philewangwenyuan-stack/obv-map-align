@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 root = Path(__file__).resolve().parents[1]
 guide = root / "services/api-docs/src/guides"
 internal = os.getenv("GUIDE_TEST_INTERNAL") == "1"
-host = "http://docs-check:8080" if internal else os.environ["REG_HOST"].rstrip("/")
+host = "http://docs-check:8080" if internal else os.getenv("REG_HOST","").rstrip("/")
 services = ["workface-split", "workorder-dispatch", "map-align", "obv-pcd",
             "point-cloud-registration", "v1"]
 
@@ -90,6 +90,15 @@ def scenario(name,path,key,value):
     if name=="workface-split":
         assert abs(sum(o["area_m2"] for o in r["orders"])-r["valid_area_m2"])<1e-6
         assert all(o["id"] in r["geometry"] and o["area_m2"]<=value["max_area_m2"]+1e-7 for o in r["orders"])
+        if key=="balanced":
+            assert [o["area_m2"] for o in r["orders"]]==[42,42]
+            assert not r["needs_review"] and r["requires_path_check"]
+        if key=="narrow":
+            assert r["components"]==2 and r["valid_area_m2"]==18
+            assert sorted(o["area_m2"] for o in r["orders"])==[1,1,16]
+            assert any(set(flags)=={"SMALL_AREA","SHORT_STRIP","NARROW_PASSAGE"} for flags in r["review"].values())
+        if key=="simpleV2":
+            assert r["unchecked"]==["passage","strip"] and r["valid_area_m2"]==4
         if key=="strip":
             assert [o["grind_m"] for o in r["orders"]]==[4,4,4]
         if key=="wall":
@@ -112,38 +121,41 @@ def scenario(name,path,key,value):
         assert r["status"]==("placed" if path.endswith("/place") else "accepted"),r["status"]
 
 
-if internal:
-    import urllib.request
-    original = urllib.request.urlopen
-    def local_upload(request,timeout):
-        if not isinstance(request,Request) or not request.full_url.startswith(host+"/api/"):
-            return original(request,timeout=timeout)
-        from io import BytesIO
-        return BytesIO(send(request.selector,request.data,request.get_header("Content-type")))
-    urllib.request.urlopen=local_upload
+if __name__ == "__main__":
+    if not host:
+        raise SystemExit("Set REG_HOST or GUIDE_TEST_INTERNAL=1")
+    if internal:
+        import urllib.request
+        original = urllib.request.urlopen
+        def local_upload(request,timeout):
+            if not isinstance(request,Request) or not request.full_url.startswith(host+"/api/"):
+                return original(request,timeout=timeout)
+            from io import BytesIO
+            return BytesIO(send(request.selector,request.data,request.get_header("Content-type")))
+        urllib.request.urlopen=local_upload
 
-try:
-    send("/openapi.json",anonymous=True)
-except HTTPError as e:
-    assert e.code==401
-else:
-    raise AssertionError("anonymous documentation access")
-all_docs=send("/openapi.json")
-for name in services:
-    doc=send("/api/"+name+"/openapi.json")
-    tag=doc["tags"][0]
-    assert tag in all_docs["tags"] and tag["x-guide-version"]==doc["info"]["version"],name
-    coverage(doc)
-    text=tag["description"]
-    if "```python" in text:
-        check_upload(name,text)
-    for path,ops in doc["paths"].items():
-        media=ops.get("post",{}).get("requestBody",{}).get("content",{}).get("application/json",{})
-        if name=="obv-pcd":
-            continue  # Viewing requires a private upstream credential. Exercise ZIP above.
-        if "example" in media:
-            scenario(name,path,"default",media["example"])
-        for key,case in media.get("examples",{}).items():
-            scenario(name,path,key,case["value"])
-            time.sleep(.55)
-    print(name,"OK",flush=True)
+    try:
+        send("/openapi.json",anonymous=True)
+    except HTTPError as e:
+        assert e.code==401
+    else:
+        raise AssertionError("anonymous documentation access")
+    all_docs=send("/openapi.json")
+    for name in services:
+        doc=send("/api/"+name+"/openapi.json")
+        tag=doc["tags"][0]
+        assert tag in all_docs["tags"] and tag["x-guide-version"]==doc["info"]["version"],name
+        coverage(doc)
+        text=tag["description"]
+        if "```python" in text:
+            check_upload(name,text)
+        for path,ops in doc["paths"].items():
+            media=ops.get("post",{}).get("requestBody",{}).get("content",{}).get("application/json",{})
+            if name=="obv-pcd":
+                continue  # Viewing requires a private upstream credential. Exercise ZIP above.
+            if "example" in media:
+                scenario(name,path,"default",media["example"])
+            for key,case in media.get("examples",{}).items():
+                scenario(name,path,key,case["value"])
+                time.sleep(.55)
+        print(name,"OK",flush=True)
