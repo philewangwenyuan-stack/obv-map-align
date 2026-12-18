@@ -2,6 +2,7 @@
 
 本指引适用于仓库内的算法开发、平台集成和部署维护。新增算法先读第 1 节，再按第 9 节接入、第 10 节验收。
 
+- [架构图与实现状态](README.md#系统架构) · [平台目标架构、RustFS 接入与交付顺序](#11-平台目标架构与交付顺序)
 - [自动化接口文档中心](docs/api-docs.md) · 访问网关 `/docs`，凭证通过后可查看、调试和下载规范
 - [开发框架、调度与异步 API](docs/algorithm-runtime.md) · [调度配置](services/runtime/scheduler.yaml) · [网关接入](docs/onboarding.md)
 - [二维地图 OpenAPI](services/algorithms/map-align/docs/openapi.yaml) · [BIM 转点云](services/algorithms/obv-pcd/README.md) · [三维点云配准](services/algorithms/point-cloud-registration/README.md)
@@ -72,7 +73,8 @@
   ▼
 公网服务器  frps  ── 加密隧道 :7001（token） ──┐
                                               ▼
-内网主机  frpc → Caddy :443 → APISIX :9080 → 三个算法服务
+内网主机  frpc → Caddy :443 → APISIX :9080 → 统一 API、文档中心与五个算法服务
+          内网客户端 → Caddy LAN :8443 → APISIX 或 /grafana/
                                   ├─ etcd / redis（路由、凭证、限流）
                                   └─ Prometheus / Grafana（内网监控）
 ```
@@ -85,7 +87,7 @@
 # 启动（含监控与看门狗）
 docker compose --profile monitoring up -d --build
 
-# 自检（11 项：配置、容器、隧道、内网入口、公网 HTTPS、证书、响应头）
+# 自检（含内网 HTTPS、Grafana 公网隔离和端口发布检查）
 pwsh deploy/verify.ps1
 
 # 日志
@@ -101,7 +103,7 @@ docker compose --profile monitoring logs -f sync     # 路由同步
 ## 3. 目录结构（谁是谁的）
 
 ```
-obv-algorithm-platform/
+hdm-algorithm-platform/
 ├── compose.yaml              平台公共编排（网关、调度、算法、监控）
 ├── compose.jwt.yaml          上游：启用数字平台 JWT 的覆盖文件
 ├── compose.override.yaml     ★ 本部署的本地差异（端口、JWT-only、Caddy、frpc、看门狗）
@@ -118,6 +120,8 @@ obv-algorithm-platform/
 │   └── algorithms/
 │       ├── map-align/        二维地图放置与配准，CMake + C++20
 │       ├── obv-pcd/          BIM 转 PCD，C++20 代码在 src/
+│       ├── workface-split/   工作面划分
+│       ├── workorder-dispatch/ 工单调度
 │       └── point-cloud-registration/  三维配准，C++20 代码在 solver/
 ├── monitoring/               上游：Prometheus、Grafana 仪表盘与 provisioning
 ├── local/                    ★ 本部署补丁（全部由 compose.override.yaml 挂载）
@@ -163,6 +167,8 @@ obv-algorithm-platform/
 | `obv-map-align:platform` | `services/algorithms/map-align/Dockerfile` | Rust 适配层 + C++ 求解器（多阶段） |
 | `obv-pcd:platform` | `services/algorithms/obv-pcd/Dockerfile` | Rust HTTP + C++20 转换器 |
 | `obv-registration:platform` | `services/algorithms/point-cloud-registration/Dockerfile` | Rust HTTP + C++20 配准器 |
+| `obv-workface-split:platform` | `services/algorithms/workface-split/Dockerfile` | 工作面划分 |
+| `obv-workorder-dispatch:platform` | `services/algorithms/workorder-dispatch/Dockerfile` | 工单调度 |
 | `obv-tunnel-watch:local` | `local/watchdog-rust/Dockerfile` | Rust 看门狗，约 129 MB |
 
 **公网服务器**：只需 `fatedier/frps:v0.61.1`（或在无 Docker 时用二进制 + systemd/计划任务）。
@@ -181,8 +187,7 @@ obv-algorithm-platform/
 | 端口 | 服务 | 可见范围 |
 |---|---|---|
 | `8443/tcp` | 公网 HTTPS 入口（frps → frpc → Caddy） | 公网 |
-| `3001/tcp` | Grafana（`OBV_GRAFANA_PORT`） | 局域网 |
-| `8765/tcp` | APISIX 网关（局域网明文，`OBV_PORT`） | 局域网 |
+| `8443/tcp` | 内网 HTTPS 入口（Caddy LAN），含 `/grafana/` | 局域网直连 |
 
 > 443 未使用：现场出口对 443 上的 TLS 有策略性干扰，切换到 8443 后正常。详见部署文档第 8 章。
 
@@ -190,7 +195,7 @@ obv-algorithm-platform/
 
 | 端口 | 服务 |
 |---|---|
-| `9080` | APISIX 业务端口（宿主 8765 映射到此） |
+| `9080` | APISIX 业务端口，仅由反向代理和内部服务访问 |
 | `8765` | map-align（算法容器） |
 | `8080` | platform-api、api-docs、obv-pcd 和 point-cloud-registration 各自在独立容器监听 |
 | `2379/2380` | etcd（`control` 网络） |
@@ -246,6 +251,8 @@ curl.exe -H "Authorization: Bearer $token" `
 | map-align | 1–2 | 8 | 768 MiB | 300 秒 | 8 |
 | point-cloud-registration | 0–2 | 8 | 1400 MiB | 180 秒 | 8 |
 | obv-pcd | 0–1 | 1 | 1152 MiB | 120 秒 | 4 |
+| workface-split | 0–2 | 1 | 384 MiB | 120 秒 | 4 |
+| workorder-dispatch | 0–2 | 1 | 384 MiB | 120 秒 | 4 |
 
 - 默认全局预算为 24 线程、6144 MiB，最多运行 6 项、等待 24 项。同步和异步等待时限分别为 10 秒、120 秒。调度允许能使用剩余资源的任务先执行。
 - `ALGO_CONFIG_PATH` 选择宿主机 YAML，所有算法使用同一份配置。非空的 `OBV_WORKERS`、`OBV_SOLVER_THREADS`、`PCD_WORKERS`、`PCD_THREADS` 优先。更改前排空任务并下载结果，更改后重建受影响的容器。
@@ -260,8 +267,8 @@ curl.exe -H "Authorization: Bearer $token" `
 | `OBV_FRP_SERVER` / `OBV_FRP_PORT` / `OBV_FRP_TOKEN` | 隧道目标与控制端口、认证 token | `111.230.23.159` / `7001` / 见 `.env` |
 | `OBV_FRP_REMOTE_PORT` | 公网映射端口（= `OBV_PUBLIC_PORT`） | `8443` |
 | `OBV_SOLVER_THREADS` | 求解线程数 | `16`（本部署覆盖值） |
-| `OBV_BIND` / `OBV_PORT` | 网关局域网绑定与端口 | `0.0.0.0` / `8765` |
-| `OBV_GRAFANA_PORT` / `OBV_GRAFANA_BIND` / `OBV_GRAFANA_LANG` | Grafana | `3001` / `0.0.0.0` / `zh-Hans` |
+| `OBV_HTTPS_BIND` | 内网 Caddy 监听地址 | 部署时指定宿主机局域网地址 |
+| `OBV_GRAFANA_LANG` | Grafana 语言 | `zh-Hans` |
 | `OBV_WATCH_*` / `OBV_ALERT_WEBHOOK` | 看门狗间隔、阈值、证书预警天数、告警 webhook | `60` / `3` / `14` / 空 |
 | `OBV_JWT_SUBJECT` / `OBV_JWT_PERMISSION` | JWT 用户标识声明名、权限校验值 | 空（仅验证登录身份） |
 
@@ -301,7 +308,7 @@ curl.exe -H "Authorization: Bearer $token" `
 ### 9.2 仓库与部署边界
 
 1. 本地部署维护时不修改上游文件。仅在明确要求更新平台本身时，按任务范围修改公共源码和编排。仅此部署需要的差异保留在 `compose.override.yaml` 或 `local/`，避免上游更新时冲突。
-2. 修改共享运行库、准入脚本或网关同步逻辑时，检查三个现有算法的兼容性。
+2. 修改共享运行库、准入脚本或网关同步逻辑时，检查全部注册算法的兼容性。
 3. **不要提交** `secrets/`、`.env`（已在 `.gitignore`）。
 4. **不要在代码里硬编码域名/IP/端口**：一律走 `.env`；Caddyfile 用 `{$OBV_PUBLIC_DOMAIN}`，frpc 用 `{{ .Envs.X }}`。
 5. **不要为了"单包交付"把网关/etcd/redis/算法合并成一个镜像**：运行时异构、伸缩轴不同、故障隔离和安全边界都会被破坏（详见 README 讨论）。
@@ -326,7 +333,7 @@ curl.exe -H "Authorization: Bearer $token" `
 改完必须运行以下自检，记录未通过项。开发机隔离测试与生产验收分开报告。
 
 ```powershell
-pwsh deploy/verify.ps1          # 11 项自检
+pwsh deploy/verify.ps1          # 部署自检
 ```
 
 **安全底线**：
@@ -335,4 +342,56 @@ pwsh deploy/verify.ps1          # 11 项自检
 - `secrets/` 仅管理员/属主可读（`generate-secrets.ps1` 自动处理）。
 - 证书 90 天到期（看门狗提前 14 天告警），续期后重建 `caddy`。
 - 数字平台 `digital-jwt-key` 必须与平台侧一致；HS256 对称密钥一旦泄露即可伪造任意身份。
-- 内网 `8765` 为明文 HTTP，Bearer 在其中裸传，仅在可信内网保留。
+- 生产组合配置只发布 HTTPS。禁止恢复宿主机 8765、3001 的 HTTP 映射。Grafana 仅内网直连可用，公网同路径必须返回 404。
+
+## 11. 平台目标架构与交付顺序
+
+目标是让同一份 BIM 和实测数据在地图构建、机器人定位、施工偏差检测、工作面划分与工单调度之间按版本复用。每份成果都能追溯到项目、坐标系、输入版本、算法镜像、参数和质量结论。
+
+**现状与边界**　现有五个算法、统一 API、公共运行库和 Redis 调度继续使用。RustFS 已独立部署，平台尚未完成鉴权读写接入。以下是建设规划，不能据此宣称已具备持久化、故障恢复或亿级点云处理能力。实际接口以注册清单、OpenAPI 和验收结果为准。
+
+### 架构图与实现状态
+
+[README 架构图](README.md#系统架构) 直接引用[仓库内的 SVG](docs/images/platform-architecture.svg)。新增、下线或升级模块时，同批更新图中节点、本节和 README 摘要。按服务清单、实现、Compose 配置和验收结果判断状态。图中颜色表示功能覆盖程度，生产部署与性能指标另列验收证据。
+
+| 图例 | 当前范围 |
+|---|---|
+| 绿色实线 · 已实现 | HTTPS 网关、统一 API 和文档、五个已注册算法、Redis 准入与限流、Prometheus 和 Grafana |
+| 蓝色粗框 · 部分实现 | 任务管理尚缺持久化恢复，算法清单尚缺版本追溯，调度和进程池尚缺多节点管理。RustFS 已部署，平台读写仍待验收 |
+| 橙色虚线 · 待实现 | 文件、数据集、工作流、成果、通知中心，点云切片、施工偏差分析、共享空间计算库、PostgreSQL/PostGIS、节点 NVMe 缓存及集中日志与追踪 |
+| 灰色 · 外部应用 | 调用平台的业务系统和设备，图中不判定其开发进度 |
+
+### 平台命名与兼容
+
+平台中文名统一为“高精数字地图”，英文缩写为 HDM。新数据库、角色、存储桶、服务和配置分别采用 `hdm_`、`hdm-` 或 `HDM_` 前缀，见[数据服务接入说明](docs/hdm-data-access.md)。旧路由、CLI 参数、坐标字段、指标 UID、环境变量、Compose 项目和数据卷标识按兼容接口处理。迁移时先提供别名并验证旧客户端、监控和数据恢复，再切换，不做全库字符串替换。
+
+### 11.1 组件职责
+
+| 模块 | 目标职责与边界 |
+|---|---|
+| 接入与身份 | Caddy、APISIX、JWT 统一入口。Rust 从可信身份解析项目和用户权限，每次上传、引用、查询、下载、删除均校验归属。保留 v1 和既有独立 API |
+| Rust 平台服务 | 统一算法目录、任务、项目、数据集、参考地图、成果与 DAG 工作流。先用模块划分业务；仅在安全隔离或独立扩容有实际收益时拆服务 |
+| PostgreSQL + PostGIS | PostgreSQL 保存项目权限、文件状态、版本、任务、执行尝试、事件和审计，作为任务状态的权威来源。PostGIS 保存空间范围、楼层和分块索引。记录坐标系、单位、原点和变换方向 |
+| RustFS（S3 兼容） | 私有桶存原始文件、地图块、检查点与成果。业务只引用不可变文件 ID 和版本。数据库保存对象键、大小、校验和及关联关系，不逐点入库 |
+| Redis + algo-runtime | 继续分离网关限流和计算准入。调度使用任务 ID、资源预算、优先级和租约。不得把大文件、Bearer 或存储密钥放入队列 |
+| 计算节点 | Rust 管理独立 C++20 Worker。按输入规模估算 CPU、内存和临时磁盘，容器硬限制兜底。共享空间库负责流式读写、八叉树、LOD、空间检索与坐标变换。本地 NVMe 仅作可重建缓存 |
+| 运行保障 | 复用 Prometheus、Grafana，逐步接入 OpenTelemetry 与集中日志。跟踪排队、峰值资源、存储错误、质量分布和恢复耗时；建立镜像回滚、数据库备份与对象恢复演练 |
+
+### 11.2 第一阶段 · 接通现有 RustFS 与持久化元数据
+
+1. **先验证网络与 TLS。** 平台 API 当前仅接入内部算法网络。建议新增受限的 Rust 文件服务，内侧接业务网络，外侧仅允许访问指定 RustFS 端点及必要 DNS。保持算法网络隔离，不向公网发布存储或管理端口。核验签发 CA 和证书 SAN，在宿主机及实际客户端容器分别验证证书链，禁止跳过校验。
+2. **隔离凭据。** 为平台配置独立的最小权限服务身份，限制到指定桶和前缀。管理凭据不得用于日常读写。端点、区域、桶名、寻址方式与 CA 路径以部署配置注入，密钥使用只读 secrets 文件。禁止把真实地址、密钥和签名 URL 写入仓库、日志、任务或示例。
+3. **先做最小读写测试。** 从实际文件服务容器用合成小文件验证上传、对象元数据、下载、SHA-256 一致性、删除与越权拒绝。只清理本次测试产生的对象，保留现有业务数据。匿名 403 不能作为接入成功的依据。
+4. **建立数据库迁移和文件目录。** 使用 SQLx 版本化迁移，先建项目成员、文件、上传会话、数据集及版本表。服务端生成对象键，上传完成后校验大小和内容摘要，校验通过才标为可用。分片 ETag 不作为整文件 SHA-256。支持断点续传、配额、未完成分片回收和孤立对象对账。
+5. **打通首条业务链。** 用合成 BIM 转换产物注册参考点云，现场点云按文件 ID 提交配准，成果写回 RustFS 并按权限下载。外网客户端通过同源 HTTPS 文件接口分片传输，不返回内网存储地址。保留小文件上传兼容性，不全局取消网关大小限制。
+
+### 11.3 后续里程碑与验收
+
+| 顺序 | 实施内容 | 通过条件 |
+|---|---|---|
+| P0 任务可靠性 | 持久化任务、尝试、事件与成果引用。幂等键绑定调用方、输入版本和参数。事务内登记待调度事件，租约超时后回收，过期 Worker 不可覆盖新结果 | 重启后记录可查，重复提交不重复发布成果；取消能释放资源；仅有检查点的算法续算，其余按策略重跑；跨项目访问被拒绝 |
+| P1 空间数据 | BIM 语义、坐标系校验、分层分块、LOD、版本化参考地图和节点缓存。粗检索后仅加载候选区，原始点分块验证并流式输出 | 固定场景记录点数、峰值内存、冷/热 P95 与质量差异。先通过千万级测试，再开展亿级压测 |
+| P1 配准 V2 | 保留 FFT 与 VGICP，增加楼层与区域检索、ROI、初始位姿、控制点、退化和多解检测 | 使用独立控制点与现场盲测，单列重复柱网、低重叠及错误接受率。任务完成与质量通过分开，仅 accepted 可自动应用 |
+| P2 工作流与集群 | 编排地图构建、定位、偏差检测与工单流程。按实测瓶颈引入多节点、缓存亲和和可选 GPU，保留单机部署 | 断开计算节点后可恢复，重复事件不重复下发工单，数据库与对象联合恢复后成果可读，旧接口回归通过 |
+
+每个里程碑同步维护配置模板、迁移与回滚步骤、中文指南、OpenAPI、网关清单和自动化测试。上线证据分别记录开发验证、目标环境验证及未覆盖项。

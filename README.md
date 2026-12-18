@@ -2,8 +2,23 @@
 
 新接入请看 [统一 API 与 Postman 示例](docs/unified-api.md)。用 `GET /api/v1/algorithms` 获取算法清单，`POST /api/v1/tasks` 提交任务。在线文档入口为 `/docs/v1`。已有算法接口继续可用。
 
-# 系统架构
-obv-algorithm-platform/
+平台英文缩写为 **HDM**（High-Definition Map）。新部署参考[数据服务接入说明](docs/hdm-data-access.md)。
+
+## 系统架构
+
+[![平台目标架构。绿色为已实现，蓝色为部分实现，橙色虚线为待实现，灰色为外部应用。](docs/images/platform-architecture.svg)](docs/images/platform-architecture.svg)
+
+[查看矢量原图](docs/images/platform-architecture.svg) · [目标架构与交付顺序](AGENTS.md#11-平台目标架构与交付顺序)
+
+五个算法服务均已接入统一 API，采用 Rust HTTP 和 C++20 Worker。APISIX 使用 etcd 存储路由与凭证，Redis 负责网关限流，独立的 `redis-task` 协调计算资源。
+
+蓝色节点标明现有能力和升级目标。任务状态仍保存在单实例内存中。RustFS 已独立部署，平台尚未完成鉴权读写接入。
+
+<details>
+<summary>展开仓库目录</summary>
+
+```text
+hdm-algorithm-platform/
 ├── gateway/                 # API 网关
 │   └── apisix/
 │       ├── services/        # 服务注册清单
@@ -31,10 +46,9 @@ obv-algorithm-platform/
 ├── compose.yaml
 ├── compose.jwt.yaml
 └── README.md
+```
 
-# 高精数字地图算法服务平台
-
-Apache APISIX 统一接入，etcd 存储路由和凭证，Redis 共享客户端限流计数。三个算法统一采用 Rust HTTP 和 C++20 Worker，独立的 redis-task 协调全局资源。服务独立构建，通过内部网络接入网关。
+</details>
 
 [在线接口文档中心与接入规范](docs/api-docs.md) · [算法开发框架、调度与任务 API](docs/algorithm-runtime.md) · [调度 YAML](services/runtime/scheduler.yaml) · [接入 HTTP 和 WebSocket](docs/onboarding.md) · [开启可视化监控](docs/monitoring.md) · [数字平台鉴权](docs/digital-jwt.md)
 
@@ -111,8 +125,8 @@ python3 tests/verify_routes.py align-request.original-pgm.json
 |---|---|
 | 公网 API | `https://<域名>:<OBV_PUBLIC_PORT>/api/map-align/v1/align`（本环境 8443） |
 | 鉴权 | 仅 JWT：`Authorization: Bearer <数字平台 Access Token>` |
-| 局域网网关 | `http://<内网IP>:8765`（`OBV_PORT`，明文，仅供内网） |
-| Grafana | `http://<内网IP>:3001`（`OBV_GRAFANA_PORT`，中文界面） |
+| 局域网网关 | `https://<域名>:<OBV_PUBLIC_PORT>`，域名须解析到内网入口 |
+| Grafana | `https://<域名>:<OBV_PUBLIC_PORT>/grafana/`，仅限内网直连 |
 
 > 公网端口用 **8443** 而非 443：现场出口对 443 上的 TLS 有策略性干扰（明文可通、TLS 被 RST），8443 实测正常。判定方法与换端口步骤见部署手册第 8 章。
 

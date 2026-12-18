@@ -32,7 +32,7 @@ struct Upload {
 }
 
 #[derive(Parser)]
-#[command(about = "HTTP adapter for the C++ OBV map alignment solver")]
+#[command(about = "HTTP adapter for the C++ HDM map alignment solver")]
 struct Options {
     #[arg(long)]
     binary: PathBuf,

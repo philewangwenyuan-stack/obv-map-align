@@ -39,7 +39,7 @@ int solver_threads() {
 }
 
 void usage() {
-    std::cout << R"(OBV occupancy grid alignment (metres, radians, +yaw counterclockwise)
+    std::cout << R"(HDM occupancy grid alignment (metres, radians, +yaw counterclockwise)
 
 obv-map-align place --pgm FILE --yaml FILE --slam-obv X Y YAW [--json FILE]
 obv-map-align align --reference-pgm FILE --reference-yaml FILE

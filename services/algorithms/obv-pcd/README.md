@@ -1,4 +1,4 @@
-# OBV 轻量化模型转 PCD
+# 高精数字地图 · 轻量化模型转 PCD
 
 [统一调度与异步接口](../../../docs/algorithm-runtime.md)。Rust 负责 HTTP 和任务管理，C++20 转换器从第 4 步开始工作。调用方完成 SPLM 查询、BIMBase OAuth 和 Viewing 转换结果查询。服务不连接数据库，不需要 ClientSecret。它根据清单请求几何分片，按 5 cm 默认步长采样并返回二进制附件。坐标为模型局部坐标，单位为米。
 

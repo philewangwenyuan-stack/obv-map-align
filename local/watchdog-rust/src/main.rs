@@ -264,7 +264,7 @@ fn main() -> Result<(), String> {
                     );
                 } else {
                     if alerting {
-                        send_alert(&config, &format!("OBV API recovered: {url}"));
+                        send_alert(&config, &format!("HDM API recovered: {url}"));
                         alerting = false;
                     }
                     failures = 0;
@@ -283,7 +283,7 @@ fn main() -> Result<(), String> {
                     if days <= config.cert_days {
                         send_alert(
                             &config,
-                            &format!("OBV TLS certificate expires in {days} day(s): {url}"),
+                            &format!("HDM TLS certificate expires in {days} day(s): {url}"),
                         );
                     }
                 }
@@ -303,7 +303,7 @@ fn main() -> Result<(), String> {
         if failures >= config.threshold && !alerting {
             send_alert(
                 &config,
-                &format!("OBV API DOWN: {url} ({failures} consecutive failures)"),
+                &format!("HDM API DOWN: {url} ({failures} consecutive failures)"),
             );
             alerting = true;
         }

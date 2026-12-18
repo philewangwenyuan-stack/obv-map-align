@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: OBV Map Alignment API
+  title: HDM Map Alignment API
   version: 2.0.0
   description: PGM 占据栅格的绝对放置、刚体配准和复核报告。
 servers:

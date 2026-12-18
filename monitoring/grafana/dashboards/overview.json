@@ -7,7 +7,7 @@
     "to": "now"
   },
   "tags": [
-    "obv-platform"
+    "hdm-platform"
   ],
   "schemaVersion": 39,
   "timezone": "browser",
@@ -15,7 +15,7 @@
     {
       "type": "dashboards",
       "tags": [
-        "obv-platform"
+        "hdm-platform"
       ],
       "title": "平台导航",
       "asDropdown": true,
