@@ -1,0 +1,43 @@
+services:
+  platform-api:
+    networks: [algorithms, hdm-data]
+    volumes:
+      - ./secrets/hdm-trust:/run/hdm-trust:ro
+    environment:
+      HDM_PG_HOST: ${HDM_PG_HOST:?}
+      HDM_PG_PORT: ${HDM_PG_PORT:?}
+      HDM_S3_HOST: ${HDM_S3_HOST:?}
+      HDM_S3_PORT: ${HDM_S3_PORT:?}
+      HDM_CA_FILE: /run/hdm-trust/ca.crt
+  hdm-egress:
+    image: python:3.12-alpine
+    command: ["python", "-IB", "/relay.py"]
+    user: "65534:65534"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 16
+    volumes:
+      - ./local/hdm-data/relay.py:/relay.py:ro
+    environment:
+      HDM_BIND: ${HDM_DATA_RELAY_IP:?}
+      HDM_TARGET: ${HDM_DATA_HOST:?}
+      HDM_PG_PORT: ${HDM_PG_PORT:?}
+      HDM_S3_PORT: ${HDM_S3_PORT:?}
+      HDM_PG_UPSTREAM: ${HDM_PG_UPSTREAM:?}
+      HDM_S3_UPSTREAM: ${HDM_S3_UPSTREAM:?}
+    networks:
+      hdm-data:
+        ipv4_address: ${HDM_DATA_RELAY_IP:?}
+        aliases: ["${HDM_PG_HOST:?}", "${HDM_S3_HOST:?}"]
+      hdm-out: {}
+networks:
+  hdm-data:
+    name: hdm-data
+    internal: true
+    ipam:
+      config:
+        - subnet: ${HDM_DATA_SUBNET:?}
+  hdm-out: {}

@@ -1,3 +1,4 @@
+mod files;
 mod input;
 mod openapi;
 mod planning;
@@ -165,6 +166,10 @@ fn setting(name: &str, default: usize, limit: usize) -> usize {
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--verify-files") {
+        files::verify().await.expect("HDM file verification failed");
+        return;
+    }
     let mut registry = BTreeMap::new();
     let manifests = std::env::var("PLATFORM_MANIFEST_DIR").unwrap_or_else(|_| "/manifests".into());
     for file in std::fs::read_dir(manifests).unwrap() {

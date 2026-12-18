@@ -129,7 +129,7 @@ async fn specs(
         ),
         _ => return Err(StatusCode::UNAUTHORIZED),
     };
-    let mut doc = json!({"openapi":"3.1.0","info":{"title":"高精数字地图算法服务平台","version":"1.0.0",
+    let mut doc = json!({"openapi":"3.1.0","info":{"title":"HDM算法平台","version":"1.0.0",
         "description":"通过 APISIX 调用真实服务。单次上传上限 32 MiB。异步请求添加 Prefer: respond-async，使用返回的 poll 查询进度。请勿将访问令牌粘贴到请求示例或 URL。"},
         "servers":[{"url":"/"}],"tags":[],"paths":{},"security":[{(scheme):[]}],
         "components":{"securitySchemes":{(scheme):auth}}});

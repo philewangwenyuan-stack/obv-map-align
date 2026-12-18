@@ -1,4 +1,4 @@
-# AGENTS.md · 高精数字地图算法服务平台
+# AGENTS.md · HDM算法平台
 
 本指引适用于仓库内的算法开发、平台集成和部署维护。新增算法先读第 1 节，再按第 9 节接入、第 10 节验收。
 
@@ -262,7 +262,7 @@ curl.exe -H "Authorization: Bearer $token" `
 
 | 变量 | 作用 | 本环境值 |
 |---|---|---|
-| `COMPOSE_FILE` | **必须显式列出三个文件**（见坑 1） | `compose.yaml;compose.jwt.yaml;compose.override.yaml` |
+| `COMPOSE_FILE` | 三个基础文件后按需追加数据网络和文件服务 | `compose.yaml;compose.jwt.yaml;compose.override.yaml;compose.hdm.yaml;compose.files.yaml` |
 | `OBV_PUBLIC_DOMAIN` / `OBV_PUBLIC_PORT` | 对外域名与端口（Caddy 站点、看门狗 URL 都依赖） | `algo.4digitalcenter.cloud` / `8443` |
 | `OBV_FRP_SERVER` / `OBV_FRP_PORT` / `OBV_FRP_TOKEN` | 隧道目标与控制端口、认证 token | `111.230.23.159` / `7001` / 见 `.env` |
 | `OBV_FRP_REMOTE_PORT` | 公网映射端口（= `OBV_PUBLIC_PORT`） | `8443` |
@@ -280,7 +280,7 @@ curl.exe -H "Authorization: Bearer $token" `
 
 | # | 坑 | 现象 | 正确做法 |
 |---|---|---|---|
-| 1 | **`COMPOSE_FILE` 一旦设置，`compose.override.yaml` 不再自动加载** | 改了 override 却不生效，Grafana 端口/JWT-only 全部失效 | `.env` 里三个文件全部列出 |
+| 1 | **`COMPOSE_FILE` 一旦设置，`compose.override.yaml` 不再自动加载** | 改了 override 却不生效，Grafana 端口/JWT-only 全部失效 | `.env` 列出所有启用的编排文件 |
 | 2 | **`frps.toml` 带 UTF-8 BOM** | frps 启动即退出：`cannot unmarshal string into Go value of type v1.ServerConfig` | 用 `[IO.File]::WriteAllText(..., UTF8Encoding($false))`；`Format-Hex` 确认首字节 `62` |
 | 3 | **`icacls` 对文件误用 `(OI)(CI)`** | 产生**空 ACL**，容器报 `PermissionError /run/secrets/...`，Docker 报 `Access is denied` | 先切断父目录继承，再对目录用 `(OI)(CI)`，子项靠继承；必须显式授予当前用户账号 |
 | 4 | **PowerShell 吞掉 `curl -F "options={...}"` 的引号** | `400 Expected JSON options object` | 把 JSON 存文件，用 `-F "options=<opts.json"` |
@@ -348,7 +348,7 @@ pwsh deploy/verify.ps1          # 部署自检
 
 目标是让同一份 BIM 和实测数据在地图构建、机器人定位、施工偏差检测、工作面划分与工单调度之间按版本复用。每份成果都能追溯到项目、坐标系、输入版本、算法镜像、参数和质量结论。
 
-**现状与边界**　现有五个算法、统一 API、公共运行库和 Redis 调度继续使用。RustFS 已独立部署，平台尚未完成鉴权读写接入。以下是建设规划，不能据此宣称已具备持久化、故障恢复或亿级点云处理能力。实际接口以注册清单、OpenAPI 和验收结果为准。
+**现状与边界**　现有五个算法、统一 API、公共运行库和 Redis 调度继续使用。内部文件服务已接入 PostgreSQL 和 RustFS，SQLx 已验证 PostGIS 连接。文件元数据持久化不覆盖任务状态、调度恢复或亿级点云处理。实际接口以注册清单、OpenAPI 和验收结果为准。
 
 ### 架构图与实现状态
 
@@ -357,13 +357,13 @@ pwsh deploy/verify.ps1          # 部署自检
 | 图例 | 当前范围 |
 |---|---|
 | 绿色实线 · 已实现 | HTTPS 网关、统一 API 和文档、五个已注册算法、Redis 准入与限流、Prometheus 和 Grafana |
-| 蓝色粗框 · 部分实现 | 任务管理尚缺持久化恢复，算法清单尚缺版本追溯，调度和进程池尚缺多节点管理。RustFS 已部署，平台读写仍待验收 |
-| 橙色虚线 · 待实现 | 文件、数据集、工作流、成果、通知中心，点云切片、施工偏差分析、共享空间计算库、PostgreSQL/PostGIS、节点 NVMe 缓存及集中日志与追踪 |
+| 蓝色粗框 · 部分实现 | 任务管理尚缺持久化恢复，算法清单尚缺版本追溯，调度和进程池尚缺多节点管理。文件中心已完成 SQLx 迁移、文件目录和 RustFS 小文件存取，仍缺分片、项目授权及任务关联 |
+| 橙色虚线 · 待实现 | 数据集、工作流、成果、通知中心，点云切片、施工偏差分析、共享空间计算库、节点 NVMe 缓存及集中日志与追踪 |
 | 灰色 · 外部应用 | 调用平台的业务系统和设备，图中不判定其开发进度 |
 
 ### 平台命名与兼容
 
-平台中文名统一为“高精数字地图”，英文缩写为 HDM。新数据库、角色、存储桶、服务和配置分别采用 `hdm_`、`hdm-` 或 `HDM_` 前缀，见[数据服务接入说明](docs/hdm-data-access.md)。旧路由、CLI 参数、坐标字段、指标 UID、环境变量、Compose 项目和数据卷标识按兼容接口处理。迁移时先提供别名并验证旧客户端、监控和数据恢复，再切换，不做全库字符串替换。
+平台中文名统一为“HDM算法平台”，英文缩写为 HDM。新数据库、角色、存储桶、服务和配置分别采用 `hdm_`、`hdm-` 或 `HDM_` 前缀，见[数据服务接入说明](docs/hdm-data-access.md)。旧路由、CLI 参数、坐标字段、指标 UID、环境变量、Compose 项目和数据卷标识按兼容接口处理。迁移时先提供别名并验证旧客户端、监控和数据恢复，再切换，不做全库字符串替换。
 
 ### 11.1 组件职责
 
@@ -377,12 +377,18 @@ pwsh deploy/verify.ps1          # 部署自检
 | 计算节点 | Rust 管理独立 C++20 Worker。按输入规模估算 CPU、内存和临时磁盘，容器硬限制兜底。共享空间库负责流式读写、八叉树、LOD、空间检索与坐标变换。本地 NVMe 仅作可重建缓存 |
 | 运行保障 | 复用 Prometheus、Grafana，逐步接入 OpenTelemetry 与集中日志。跟踪排队、峰值资源、存储错误、质量分布和恢复耗时；建立镜像回滚、数据库备份与对象恢复演练 |
 
-### 11.2 第一阶段 · 接通现有 RustFS 与持久化元数据
+### 11.2 文件服务与数据迁移
 
-1. **先验证网络与 TLS。** 平台 API 当前仅接入内部算法网络。建议新增受限的 Rust 文件服务，内侧接业务网络，外侧仅允许访问指定 RustFS 端点及必要 DNS。保持算法网络隔离，不向公网发布存储或管理端口。核验签发 CA 和证书 SAN，在宿主机及实际客户端容器分别验证证书链，禁止跳过校验。
+- [编排](compose.files.yaml) 依赖 [hdm-data 网络](compose.hdm.yaml)。仅迁移作业挂载迁移凭据。SQLx 迁移放在 [migrations](services/platform/hdm-data/migrations)，只新增递增版本，不修改已执行的 SQL。先在独立作业重复运行验证校验和与幂等性，再上线兼容服务。禁止在 API 启动时自动执行 DDL。
+- [文件服务](services/platform/hdm-data/src/main.rs) 仅在内部网络开放。平台持有服务令牌，调用 [Rust 客户端](services/platform/unified-api/src/files.rs) 时必须从可信身份派生归属，禁止透传外部自报的归属头。用户隔离未覆盖项目成员授权。禁止将服务令牌或签名 URL 记录到日志。
+- 单文件 1 字节至 8 MiB。新增存储能力须运行[文件接口验收](tests/verify_hdm_files.py)，核对重启读取、跨用户拒绝、数据清理和原服务健康。当前仅独立验证模式使用客户端。接入任务主流程前需设计权限、文件寿命、重试和删除语义。
+
+### 11.2.1 后续接入与验收
+
+1. **先验证网络与 TLS。** 平台 API 已在线接入隔离的 `hdm-data`，通过固定代理访问数据服务。[数据服务接入说明](docs/hdm-data-access.md) 记录 Docker 网段冲突、回环转发、证书兼容性和验收边界。保留 `compose.hdm.yaml` 叠加层。文件中心落地后按职责拆分访问范围。保持算法网络隔离，不向公网发布存储或管理端口。核验签发 CA 和证书 SAN，在实际客户端容器验证证书链，禁止跳过校验。
 2. **隔离凭据。** 为平台配置独立的最小权限服务身份，限制到指定桶和前缀。管理凭据不得用于日常读写。端点、区域、桶名、寻址方式与 CA 路径以部署配置注入，密钥使用只读 secrets 文件。禁止把真实地址、密钥和签名 URL 写入仓库、日志、任务或示例。
 3. **先做最小读写测试。** 从实际文件服务容器用合成小文件验证上传、对象元数据、下载、SHA-256 一致性、删除与越权拒绝。只清理本次测试产生的对象，保留现有业务数据。匿名 403 不能作为接入成功的依据。
-4. **建立数据库迁移和文件目录。** 使用 SQLx 版本化迁移，先建项目成员、文件、上传会话、数据集及版本表。服务端生成对象键，上传完成后校验大小和内容摘要，校验通过才标为可用。分片 ETag 不作为整文件 SHA-256。支持断点续传、配额、未完成分片回收和孤立对象对账。
+4. **建立数据库迁移和文件目录。** 在已有 hdm.files 之上增加项目成员、上传会话、数据集及版本表。服务端生成对象键，上传完成后校验大小和内容摘要，校验通过才标为可用。分片 ETag 不作为整文件 SHA-256。支持断点续传、配额、未完成分片回收和孤立对象对账。
 5. **打通首条业务链。** 用合成 BIM 转换产物注册参考点云，现场点云按文件 ID 提交配准，成果写回 RustFS 并按权限下载。外网客户端通过同源 HTTPS 文件接口分片传输，不返回内网存储地址。保留小文件上传兼容性，不全局取消网关大小限制。
 
 ### 11.3 后续里程碑与验收

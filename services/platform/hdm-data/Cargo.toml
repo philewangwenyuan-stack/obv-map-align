@@ -1,0 +1,17 @@
+[package]
+name = "hdm-data"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros","rt","time","net","sync"] }
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio","tls-native-tls","postgres","migrate","macros","uuid"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls","json"] }
+rusty-s3 = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+uuid = { version = "1", features = ["v4","serde"] }

@@ -1,0 +1,76 @@
+x-data: &data
+  image: hdm-data:0.1.0
+  networks: [hdm-data]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 256m
+  pids_limit: 32
+  volumes:
+    - ./secrets/hdm-trust:/run/hdm-trust:ro
+  environment: &pg
+    HDM_PG_HOST: ${HDM_PG_HOST:?}
+    HDM_PG_PORT: ${HDM_PG_PORT:?}
+    HDM_DATABASE: ${HDM_DATABASE:-hdm_algorithm}
+    HDM_CA_FILE: /run/hdm-trust/ca.crt
+
+services:
+  platform-api:
+    environment:
+      HDM_FILES_URL: http://hdm-files:8080
+    secrets:
+      - source: hdm-token
+        target: hdm-token
+  hdm-check:
+    profiles: [verification]
+    image: hdm-platform-check:0.1.0
+    build: ./services/platform/unified-api
+    command: ["--verify-files"]
+    networks: [hdm-data]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HDM_FILES_URL: http://hdm-files:8080
+    secrets:
+      - source: hdm-token
+        target: hdm-token
+  hdm-migrate:
+    <<: *data
+    profiles: [migration]
+    command: [migrate]
+    environment:
+      <<: *pg
+      HDM_PG_USER: hdm_migrator
+    secrets:
+      - source: hdm-migrator
+        target: pg
+  hdm-files:
+    <<: *data
+    build: ./services/platform/hdm-data
+    restart: unless-stopped
+    depends_on: [hdm-egress]
+    environment:
+      <<: *pg
+      HDM_PG_USER: hdm_files
+      HDM_S3_HOST: ${HDM_S3_HOST:?}
+      HDM_S3_PORT: ${HDM_S3_PORT:?}
+      HDM_BUCKET: ${HDM_BUCKET:-hdm-artifacts}
+      HDM_REGION: ${HDM_REGION:-us-east-1}
+      HDM_ACCESS_KEY: ${HDM_ACCESS_KEY:-hdm-data}
+    secrets:
+      - source: hdm-files
+        target: pg
+      - source: hdm-s3
+        target: s3
+      - source: hdm-token
+        target: token
+secrets:
+  hdm-token:
+    file: ./secrets/hdm-token
+  hdm-files:
+    file: ./secrets/hdm-files
+  hdm-s3:
+    file: ./secrets/hdm-s3
+  hdm-migrator:
+    file: ./secrets/hdm-migrator

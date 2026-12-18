@@ -66,6 +66,17 @@ def main():
     args = parser.parse_args()
     os.chdir(ROOT)
     require(Path(".env").is_file(), "Missing .env")
+    # Explicit -f flags otherwise silently drop the isolated data network.
+    configured = next((line.partition("=")[2] for line in Path(".env").read_text(
+        encoding="utf-8-sig").splitlines() if line.startswith("COMPOSE_FILE=")), "")
+    if "compose.hdm.yaml" in os.getenv("COMPOSE_FILE", configured):
+        COMPOSE.extend(["-f", "compose.hdm.yaml"])
+        require(Path("secrets/hdm-trust/ca.crt").is_file(), "Missing HDM trust bundle")
+    if "compose.files.yaml" in os.getenv("COMPOSE_FILE", configured):
+        require("compose.hdm.yaml" in COMPOSE, "Missing HDM data network")
+        COMPOSE.extend(["-f", "compose.files.yaml"])
+        for name in ("hdm-files", "hdm-s3", "hdm-token"):
+            require((Path("secrets") / name).read_bytes().strip(), "Empty " + name)
     for name in ("api-keys", "digital-jwt-key", "grafana-password"):
         require((Path("secrets") / name).read_bytes().strip(), "Empty " + name)
     # Never print resolved compose config: it contains credentials.

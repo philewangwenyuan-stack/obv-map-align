@@ -1,4 +1,4 @@
-# 高精数字地图 · 地图服务 HTTP API
+# HDM算法平台 · 地图服务 HTTP API
 
 机器可读定义见 [OpenAPI 3.1](openapi.yaml)。可将该文件导入 Swagger Editor 或接口客户端。服务默认地址为 `http://127.0.0.1:8765`。v1 接收 JSON，v2 接收 multipart/form-data。结果均为 JSON。
 

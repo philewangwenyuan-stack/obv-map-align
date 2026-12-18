@@ -1,4 +1,4 @@
-# 高精数字地图算法服务平台
+# HDM算法平台
 
 新接入请看 [统一 API 与 Postman 示例](docs/unified-api.md)。用 `GET /api/v1/algorithms` 获取算法清单，`POST /api/v1/tasks` 提交任务。在线文档入口为 `/docs/v1`。已有算法接口继续可用。
 
@@ -12,7 +12,15 @@
 
 五个算法服务均已接入统一 API，采用 Rust HTTP 和 C++20 Worker。APISIX 使用 etcd 存储路由与凭证，Redis 负责网关限流，独立的 `redis-task` 协调计算资源。
 
-蓝色节点标明现有能力和升级目标。任务状态仍保存在单实例内存中。RustFS 已独立部署，平台尚未完成鉴权读写接入。
+蓝色节点标明现有能力和升级目标。**文件目录已持久化，算法任务仍保存在单实例内存中。**
+
+### 内部文件服务
+
+[hdm-files](services/platform/hdm-data) 通过 SQLx 在 PostgreSQL 中记录文件归属、大小、SHA-256 和状态，内容保存在 RustFS 私有桶。上传后回读比对，校验通过才允许下载。单文件上限 8 MiB，最多同时处理 4 个文件请求。服务只接入隔离网络，无宿主机端口和公网路由。
+
+[统一 API 文件客户端](services/platform/unified-api/src/files.rs) 已通过独立容器联调。现有任务接口继续使用原有输入和结果，尚未自动归档，也未开放按文件 ID 提交任务。分片、断点续传与异常对象对账仍待实现。
+
+部署顺序、迁移权限与验证步骤见[数据服务接入说明](docs/hdm-data-access.md)。[文件接口验收](tests/verify_hdm_files.py)覆盖摘要、跨用户拒绝、容量限制和清理。
 
 <details>
 <summary>展开仓库目录</summary>
