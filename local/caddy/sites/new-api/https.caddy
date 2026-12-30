@@ -1,0 +1,7 @@
+https://{$OBV_NEW_API_DOMAIN} {
+	tls /certs/llm-fullchain.pem /certs/llm-privkey.pem
+	reverse_proxy {$OBV_NEW_API_UPSTREAM}
+	header {
+		-Alt-Svc
+	}
+}

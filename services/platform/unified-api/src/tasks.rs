@@ -164,7 +164,13 @@ async fn observe(app: App, id: String, base: String, code: String, remote: Strin
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
 }
-async fn start(app: App, user: User, source: Arc<Source>, parent: Option<String>) -> Reply {
+async fn start(
+    app: App,
+    user: User,
+    source: Arc<Source>,
+    parent: Option<String>,
+    id: String,
+) -> Reply {
     let p = &source.payload;
     let service = user.service(&app, &p.code)?;
     let version = if p.code == "workface-split" && p.version.as_deref() == Some("2.0.0") {
@@ -204,7 +210,7 @@ async fn start(app: App, user: User, source: Arc<Source>, parent: Option<String>
         })
         .ok_or_else(upstream)?
         .to_string();
-    let id = Uuid::new_v4().to_string();
+
     let view = json!({"task_id":id,"algorithm":p.code,"version":version,"status":"QUEUED","stage":"queued","progress":0,
         "quality_status":null,"created_at":now(),"retry_of":parent,"retryable":p.retryable(),"poll":format!("/api/v1/tasks/{id}")});
     let job = Job {
@@ -224,6 +230,34 @@ async fn start(app: App, user: User, source: Arc<Source>, parent: Option<String>
 
 #[utoipa::path(post,path="/api/v1/tasks",summary="提交统一异步任务",responses((status=202,description="任务已受理")))]
 pub(super) async fn submit(State(app): State<App>, req: Request) -> Reply {
+    accept(app, req, Uuid::new_v4().to_string()).await
+}
+
+// Only reachable on the private service network. Serialize retries of one delivery,
+// including the interval between upstream acceptance and insertion into jobs.
+pub(super) async fn deliver(
+    State(app): State<App>,
+    Path(key): Path<String>,
+    req: Request,
+) -> Reply {
+    let user = User::read(req.headers())?;
+    let id = Uuid::parse_str(&key).map_err(|_| missing())?;
+    static LOCKS: std::sync::OnceLock<[tokio::sync::Mutex<()>; 32]> = std::sync::OnceLock::new();
+    let locks = LOCKS.get_or_init(|| std::array::from_fn(|_| tokio::sync::Mutex::new(())));
+    let _guard = locks[id.as_bytes()[0] as usize % locks.len()].lock().await;
+    let key = id.to_string();
+    {
+        let jobs = app.jobs.lock().unwrap();
+        if let Some(job) = jobs.get(&key) {
+            if !job.visible(&app, &user) {
+                return Err(missing());
+            }
+            return accepted(job.view.clone());
+        }
+    }
+    accept(app, req, key).await
+}
+async fn accept(app: App, req: Request, id: String) -> Reply {
     let user = User::read(req.headers())?;
     let _slot = app
         .uploads
@@ -249,6 +283,7 @@ pub(super) async fn submit(State(app): State<App>, req: Request) -> Reply {
             _memory: memory,
         }),
         None,
+        id,
     )
     .await
 }
@@ -369,7 +404,7 @@ pub(super) async fn retry(State(app): State<App>, h: HeaderMap, Path(id): Path<S
             .clone()
             .ok_or(Error(409, 3005, "resubmit with fresh BIMBase credentials"))?
     };
-    start(app, user, p, Some(id)).await
+    start(app, user, p, Some(id), Uuid::new_v4().to_string()).await
 }
 #[utoipa::path(delete,path="/api/v1/tasks/{id}",summary="删除已结束的任务记录和重试输入",params(("id"=String,Path)),responses((status=200,description="已删除")))]
 pub(super) async fn delete(State(app): State<App>, h: HeaderMap, Path(id): Path<String>) -> Reply {

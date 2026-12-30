@@ -60,7 +60,22 @@
 - 新业务入口使用 [Rust 统一 API](services/platform/unified-api)，按 [统一接口规范](docs/unified-api.md) 提交任务。已有算法的独立 API 保留兼容性。算法计算使用 C++20，HTTP、任务适配和身份隔离使用 Rust Axum，APISIX 负责外部认证。
 - 在 gateway/apisix/services 的服务清单添加 algorithm.title、version、inputs、parameters，核对 digital_jwt 和 clients。统一入口启动时读取清单。注册后同时维护 input.rs 中的字段校验与转发、tasks.rs 中的状态与结果映射以及 openapi.rs 中的表单和示例。禁止从外部请求接受上游服务地址。
 - 复用原服务异步队列和资源预算。内部取消接口必须校验任务归属并归还 Worker 槽位，禁止直接发布到网关。仅 ACCEPTED 允许自动应用位姿，任务执行成功与配准质量分开表达。令牌不得写入重试记录。
-- 同步更新 utoipa、Scalar、接口文档和 [集成测试](tests/verify_unified.py)，验证身份隔离、队列、运行中取消、失败、重试、删除、结果下载与旧接口。修改注册清单后重启 platform-api、api-docs 并运行网关同步。当前任务状态在单实例内存中，重启前排空并取回结果。
+- 同步更新 utoipa、Scalar、接口文档和 [集成测试](tests/verify_unified.py)，验证身份隔离、队列、运行中取消、失败、重试、删除、结果下载与旧接口。修改注册清单后重启 platform-api、api-docs 并运行网关同步。原 V1 任务状态在单实例内存中，重启前排空并取回结果。
+
+### 1.3.1 点云偏差分析 V1
+
+- [三维偏差引擎](services/algorithms/point-cloud-deviation/README.md) 使用现有统一文件中心。输入必须已配准且同一局部米制坐标系。无边界不得自行猜测建筑范围，边界带和外部点要独立保留。距离为无符号最近采样距离，不能将异常簇自动标注为爆模。
+- 启用 [compose.files.yaml](compose.files.yaml) 时以 [统一路由](gateway/apisix/point-cloud-deviation.json) 和 [扩展清单](gateway/apisix/services/extensions/point-cloud-deviation.json) 发布。hdm-catalog、hdm-docs 使用同版本平台和文档镜像加载扩展清单，保留原任务实例。变更清单后更新只读副本，验收后专项同步。不要重启有内存任务的原 API。
+- 统一 POST /api/v1/tasks 通过 X-HDM-Algorithm: point-cloud-deviation 分流，后续只匹配 dev- 前缀。也可直接使用算法专属提交路径。禁止将通用任务请求无条件转发到偏差引擎。当前任务列表按实例保存，重启不恢复。输出持久化后保存报告 ID。
+- 验收须执行 [偏差分析测试](tests/verify_deviation.py)，用 HDM_DEVIATION=1 验证聚合规范和中文指南。核对 Redis 预算、CPU、私有临时目录、故障进程回收、跨用户拒绝、取消和重试。不得在正式项目内清理测试文件。
+
+### 偏差分析 2.0.0 部署与判读
+
+- 保留 V1 入口和默认版本。仅持久任务 `POST /api/v2/tasks` 显式指定 2.0.0 才分发至 hdm-inspection。保持 V1 与 V2 的任务实例和网络别名分离。同步维护[协议说明](services/platform/hdm-data/src/tasks/inspection.md)、任务参数白名单、Rust 校验和 [C++ 检测](services/algorithms/point-cloud-deviation/solver/inspection.hpp)。
+- 先校验坐标、单位、配准及面法向。距离沿法线为正，参考点云只验证设计面局部支撑。不得以未关联点填充零偏差，不得把整体位移直接标记为爆模。无测量能力时保留 null。投影面积、积分体积和基于阈值的缺陷候选均需复核，不自动生成整改指令。
+- 使用[确定性内核样本](services/algorithms/point-cloud-deviation/tests/inspection.py)和[HTTPS 验收](tests/verify_inspection.py)覆盖正负号、合格率、面关联、未关联、重复面歧义、退化拟合、误判防护、清单权限、V1 兼容。现场复核另记录设备噪声、采样密度、BIM 版本和控制点误差。
+- V1 内存入口 point-cloud-deviation 保持独立。持久任务的偏差 1.0.0 由 hdm-task-deviation 处理，2.0.0 由 hdm-inspection 处理。两者使用不同网络别名，共用 Redis 准入预算。
+- 滚动更新时先验证 hdm-task-bridge，以 tasks-bridge 专项同步切至临时入口。默认桥接期间新检测请求暂返 503。只有新旧执行器都支持 2.0.0 时才可在临时实例设置 `HDM_BRIDGE_INSPECTION=1`。排空旧任务，停止旧执行器后再启用新执行器。文件服务同步变更时先用独立临时文件入口承接流量。核对正式实例健康、APISIX 上游和 HTTPS 后再撤临时实例。迁移后的回退需先检查表结构与文件状态兼容性。
 
 ### 1.4 当前部署
 
@@ -73,7 +88,7 @@
   ▼
 公网服务器  frps  ── 加密隧道 :7001（token） ──┐
                                               ▼
-内网主机  frpc → Caddy :443 → APISIX :9080 → 统一 API、文档中心与五个算法服务
+内网主机  frpc → Caddy :443 → APISIX :9080 → 统一 API、文档中心与算法服务
           内网客户端 → Caddy LAN :8443 → APISIX 或 /grafana/
                                   ├─ etcd / redis（路由、凭证、限流）
                                   └─ Prometheus / Grafana（内网监控）
@@ -249,6 +264,7 @@ curl.exe -H "Authorization: Bearer $token" `
 | 算法 | Worker 最小–最大 | 每进程线程 | 每任务内存预算 | 空闲回收 | 额外排队槽 |
 |---|---:|---:|---:|---:|---:|
 | map-align | 1–2 | 8 | 768 MiB | 300 秒 | 8 |
+| point-cloud-deviation | 0–1 | 1 | 1536 MiB | 120 秒 | 3 |
 | point-cloud-registration | 0–2 | 8 | 1400 MiB | 180 秒 | 8 |
 | obv-pcd | 0–1 | 1 | 1152 MiB | 120 秒 | 4 |
 | workface-split | 0–2 | 1 | 384 MiB | 120 秒 | 4 |
@@ -256,7 +272,7 @@ curl.exe -H "Authorization: Bearer $token" `
 
 - 默认全局预算为 24 线程、6144 MiB，最多运行 6 项、等待 24 项。同步和异步等待时限分别为 10 秒、120 秒。调度允许能使用剩余资源的任务先执行。
 - `ALGO_CONFIG_PATH` 选择宿主机 YAML，所有算法使用同一份配置。非空的 `OBV_WORKERS`、`OBV_SOLVER_THREADS`、`PCD_WORKERS`、`PCD_THREADS` 优先。更改前排空任务并下载结果，更改后重建受影响的容器。
-- 内存预算按声明值核算，另为缓存、上传缓冲区和临时文件留足空间。`redis-task` 的 AOF 仅持久化调度数据。任务状态和文件留在单实例本地，重启后无法续跑。扩展容器副本前先解决任务归属和结果共享。
+- 内存预算按声明值核算，另为缓存、上传缓冲区和临时文件留足空间。`redis-task` 的 AOF 仅持久化调度数据。V1 上游任务状态和临时文件留在单实例本地，重启后无法续跑。扩展容器副本前先解决任务归属和结果共享。
 
 全部环境变量见 [.env.example](.env.example)。关键项：
 
@@ -346,9 +362,23 @@ pwsh deploy/verify.ps1          # 部署自检
 
 ## 11. 平台目标架构与交付顺序
 
+### 空间引擎 1.0.0
+
+- [点云空间处理](services/algorithms/point-cloud-spatial/README.md)只在 V2 任务白名单注册。不要在 V1 清单伪造独立 HTTP 服务。接口变更同步维护 [参数说明](services/platform/hdm-data/src/tasks/spatial.md)、示例、[内核测试](services/algorithms/point-cloud-spatial/tests/kernel.py)和 [HTTPS 回归](tests/verify_spatial.py)。
+- [共享空间库](services/spatial-core)使用 C++20 和 SQLite3。0 级用于精确裁剪。预览层每体素取一个原始点，先采样后裁剪，禁止将预览采样间距当作测量精度。
+- hdm-tasks 和 hdm-spatial 使用同一版镜像，按算法分开认领 PostgreSQL 任务。空间执行器由独立的容器资源限制和单并发控制，不占原六算法 Worker 槽。只允许单实例独占 spatial-cache 卷。禁止从外部传入路径、缓存键、上游地址或存储凭据。
+- 2026-12-20 已部署 hdm-spatial-tasks 1.0.1。首次引入空间任务时，先用桥接入口排空旧任务，确认旧执行器已退出才开放空间提交。后续仅当两侧都能认领和处理空间任务时才允许桥接实例设置 `HDM_SPATIAL_ROLE=api`。回退前排空空间任务，避免旧版本误领。
+- 1,000 万点合成网格已验证原始层 ROI、LOD1/3、缓存复用和成果回读。原六算法的传输和点数限制保持不变。下一步验证真实扫描数据、稀疏场景、冷/热 P95、亿级规模和下游配准。
+
+### 持久任务与数据集 V2
+
+- 新项目优先使用[持久任务 API](docs/tasks-v2.md)。六个原有算法和空间引擎均支持文件 ID 和数据集版本。保留 V1 和旧调用约定，切勿为上线 V2 重启承载内存任务的实例。
+- [任务实现](services/platform/hdm-data/src/tasks/mod.rs) 与[执行器](services/platform/hdm-data/src/tasks/worker.rs)使用 PostgreSQL 事务队列、租约及尝试记录。仅当前租约允许发布。变更算法同步维护槽名、版本、参数白名单、成果下载白名单、OpenAPI 与[合成验收](tests/verify_tasks_v2.py)。禁止外部指定上游地址、落库凭据或把候选位姿当成正式结果。
+- 使用[独立清单](gateway/apisix/tasks-v2.json)和[增量迁移](services/platform/hdm-data/migrations/0003_tasks.sql)。不得回写已执行迁移。数据集版本固定引用单文件，不承诺原文件删除后仍可读取。删除空项目会清除任务与版本记录。故障切换、旧租约拒写和恢复需隔离演练，禁止拿线上业务做故障注入。
+
 目标是让同一份 BIM 和实测数据在地图构建、机器人定位、施工偏差检测、工作面划分与工单调度之间按版本复用。每份成果都能追溯到项目、坐标系、输入版本、算法镜像、参数和质量结论。
 
-**现状与边界**　现有五个算法、统一 API、公共运行库和 Redis 调度继续使用。内部文件服务已接入 PostgreSQL 和 RustFS，SQLx 已验证 PostGIS 连接。文件元数据持久化不覆盖任务状态、调度恢复或亿级点云处理。实际接口以注册清单、OpenAPI 和验收结果为准。
+**现状与边界**　含文件服务叠加层时有六个独立算法和一项 V2 空间任务，统一 API、公共运行库和 Redis 调度继续使用。统一文件中心已接入 PostgreSQL 和 RustFS，支持项目成员授权、文件 ID、分片与断点续传。V2 任务已持久化，千万点合成数据已验收，亿级点云尚未验收。实际接口以注册清单、OpenAPI 和验收结果为准。
 
 ### 架构图与实现状态
 
@@ -356,9 +386,9 @@ pwsh deploy/verify.ps1          # 部署自检
 
 | 图例 | 当前范围 |
 |---|---|
-| 绿色实线 · 已实现 | HTTPS 网关、统一 API 和文档、五个已注册算法、Redis 准入与限流、Prometheus 和 Grafana |
-| 蓝色粗框 · 部分实现 | 任务管理尚缺持久化恢复，算法清单尚缺版本追溯，调度和进程池尚缺多节点管理。文件中心已完成 SQLx 迁移、文件目录和 RustFS 小文件存取，仍缺分片、项目授权及任务关联 |
-| 橙色虚线 · 待实现 | 数据集、工作流、成果、通知中心，点云切片、施工偏差分析、共享空间计算库、节点 NVMe 缓存及集中日志与追踪 |
+| 绿色实线 · 已实现 | HTTPS 网关、统一 API 和文档、统一文件中心、六个已注册算法、V2 点云分块与裁剪、本地索引缓存、Redis 准入与限流、Prometheus 和 Grafana |
+| 蓝色粗框 · 部分实现 | 任务恢复已通过隔离测试和六算法内网回归，尚无内核检查点。共享空间库已支持流式 PCD、三维分块、LOD 和 ROI，BIM 语义和多节点缓存仍待完善。数据集已支持单文件版本，算法清单尚缺版本追溯，调度和进程池尚缺多节点管理。偏差 V2 已支持几何候选识别，施工缺陷分类仍待现场验证 |
+| 橙色虚线 · 待实现 | 工作流、独立成果中心、通知中心，集中日志与追踪 |
 | 灰色 · 外部应用 | 调用平台的业务系统和设备，图中不判定其开发进度 |
 
 ### 平台命名与兼容
@@ -371,32 +401,40 @@ pwsh deploy/verify.ps1          # 部署自检
 |---|---|
 | 接入与身份 | Caddy、APISIX、JWT 统一入口。Rust 从可信身份解析项目和用户权限，每次上传、引用、查询、下载、删除均校验归属。保留 v1 和既有独立 API |
 | Rust 平台服务 | 统一算法目录、任务、项目、数据集、参考地图、成果与 DAG 工作流。先用模块划分业务；仅在安全隔离或独立扩容有实际收益时拆服务 |
-| PostgreSQL + PostGIS | PostgreSQL 保存项目权限、文件状态、版本、任务、执行尝试、事件和审计，作为任务状态的权威来源。PostGIS 保存空间范围、楼层和分块索引。记录坐标系、单位、原点和变换方向 |
+| PostgreSQL + PostGIS | PostgreSQL 保存项目权限、文件状态、版本、任务、执行尝试、事件和审计，作为任务状态的权威来源。当前空间块索引保存在可重建的 SQLite 缓存中。后续由 PostGIS 保存跨数据集空间范围和楼层元数据。记录坐标系、单位、原点和变换方向 |
 | RustFS（S3 兼容） | 私有桶存原始文件、地图块、检查点与成果。业务只引用不可变文件 ID 和版本。数据库保存对象键、大小、校验和及关联关系，不逐点入库 |
 | Redis + algo-runtime | 继续分离网关限流和计算准入。调度使用任务 ID、资源预算、优先级和租约。不得把大文件、Bearer 或存储密钥放入队列 |
-| 计算节点 | Rust 管理独立 C++20 Worker。按输入规模估算 CPU、内存和临时磁盘，容器硬限制兜底。共享空间库负责流式读写、八叉树、LOD、空间检索与坐标变换。本地 NVMe 仅作可重建缓存 |
+| 计算节点 | Rust 管理独立 C++20 Worker。按输入规模估算 CPU、内存和临时磁盘，容器硬限制兜底。共享空间库已有流式读写、三维网格、LOD 与 ROI 查询。八叉树与通用坐标变换尚待实现。本地卷仅作可重建缓存 |
 | 运行保障 | 复用 Prometheus、Grafana，逐步接入 OpenTelemetry 与集中日志。跟踪排队、峰值资源、存储错误、质量分布和恢复耗时；建立镜像回滚、数据库备份与对象恢复演练 |
 
 ### 11.2 文件服务与数据迁移
 
+- P0 使用[增量迁移 0004](services/platform/hdm-data/migrations/0004_recovery_lifecycle.sql)。遵循[发布顺序](docs/hdm-data-access.md#p0-发布顺序)，不得混跑旧执行器与新执行器。内部投递路径不能注册到网关。数据库租约和投递 ID 共同保护任务，禁止在接管时直接取消旧投递。
+- [恢复测试](tests/verify_recovery.py)使用临时 PostgreSQL 和离线 Rust 依赖，覆盖租约接管、重复发布、取消补偿、引用与回收。清理脚本只能操作本轮创建的合成项目。
+- 2026-12-19 已备份平台库并执行 0004，数据与统一 API 镜像均为 0.4.0，持久任务偏差镜像为 2.0.1。六算法、偏差检测和文件回归见 [README](README.md)。RustFS 账号沿用对象读写权限，另按[策略模板](services/platform/hdm-data/policy.json)仅授权列举 `files/projects/`，对账返回三项零差异。
+- 本次部署前后公网 frp 控制连接均被拒绝。入口恢复后须从公网复测健康、TLS、响应头和 Grafana 404。历史连接成功日志、空响应、内网直连均不能作为公网通过证据。
+
 - [编排](compose.files.yaml) 依赖 [hdm-data 网络](compose.hdm.yaml)。仅迁移作业挂载迁移凭据。SQLx 迁移放在 [migrations](services/platform/hdm-data/migrations)，只新增递增版本，不修改已执行的 SQL。先在独立作业重复运行验证校验和与幂等性，再上线兼容服务。禁止在 API 启动时自动执行 DDL。
-- [文件服务](services/platform/hdm-data/src/main.rs) 仅在内部网络开放。平台持有服务令牌，调用 [Rust 客户端](services/platform/unified-api/src/files.rs) 时必须从可信身份派生归属，禁止透传外部自报的归属头。用户隔离未覆盖项目成员授权。禁止将服务令牌或签名 URL 记录到日志。
-- 单文件 1 字节至 8 MiB。新增存储能力须运行[文件接口验收](tests/verify_hdm_files.py)，核对重启读取、跨用户拒绝、数据清理和原服务健康。当前仅独立验证模式使用客户端。接入任务主流程前需设计权限、文件寿命、重试和删除语义。
+- [文件服务](services/platform/hdm-data/src/main.rs) 仅在内部网络开放。平台持有服务令牌，调用 [Rust 客户端](services/platform/unified-api/src/files.rs) 时必须从可信身份派生归属，禁止透传外部自报的归属头。该兼容接口仅按用户隔离，不能用于绕过项目授权。禁止将服务令牌或签名 URL 记录到日志。
+- [统一文件中心](docs/file-center.md) 使用 [独立统一 API 实例](services/platform/unified-api/src/center.rs) 和 [存储后端](services/platform/hdm-data/src/center.rs)。只在 `hdm-front` 连接网关，后端只在 `hdm-data`。APISIX 使用[专项清单](gateway/apisix/file-center.json)同步，保持 JWT 必需，禁止信任客户端自报的用户和角色。修改接口时同批更新 [OpenAPI](services/platform/unified-api/src/center.json)、网关清单、[客户端](deploy/hdm_files.py)和测试。
+- 单文件上限 64 GiB，分片 8 MiB，项目总容量 100 GiB。分片大小与存储键属于持久化格式，不能直接变更。文件 ID 不是权限凭证。每次操作从数据库核查成员资格，只有 ready 允许下载。普通删除须检查 V2 引用。就绪文件进入回收站，闲置上传自动转入回收站，显式取消上传则直接安排清理。目录消失后才可删除空项目。
+- 验收覆盖[兼容接口](tests/verify_hdm_files.py)、[项目文件接口](tests/verify_file_center.py)、网关路由及现有任务 API。用不同用户验证撤权、跨项目访问、乱序、重复和冲突分片、重启续传、摘要失败及最终清理。禁止重启承载内存任务的 platform-api 进行文件测试。
 
 ### 11.2.1 后续接入与验收
 
 1. **先验证网络与 TLS。** 平台 API 已在线接入隔离的 `hdm-data`，通过固定代理访问数据服务。[数据服务接入说明](docs/hdm-data-access.md) 记录 Docker 网段冲突、回环转发、证书兼容性和验收边界。保留 `compose.hdm.yaml` 叠加层。文件中心落地后按职责拆分访问范围。保持算法网络隔离，不向公网发布存储或管理端口。核验签发 CA 和证书 SAN，在实际客户端容器验证证书链，禁止跳过校验。
 2. **隔离凭据。** 为平台配置独立的最小权限服务身份，限制到指定桶和前缀。管理凭据不得用于日常读写。端点、区域、桶名、寻址方式与 CA 路径以部署配置注入，密钥使用只读 secrets 文件。禁止把真实地址、密钥和签名 URL 写入仓库、日志、任务或示例。
 3. **先做最小读写测试。** 从实际文件服务容器用合成小文件验证上传、对象元数据、下载、SHA-256 一致性、删除与越权拒绝。只清理本次测试产生的对象，保留现有业务数据。匿名 403 不能作为接入成功的依据。
-4. **建立数据库迁移和文件目录。** 在已有 hdm.files 之上增加项目成员、上传会话、数据集及版本表。服务端生成对象键，上传完成后校验大小和内容摘要，校验通过才标为可用。分片 ETag 不作为整文件 SHA-256。支持断点续传、配额、未完成分片回收和孤立对象对账。
+4. **建立数据库迁移和文件目录。** 在已有 projects、members、project_files 和 file_parts 之上已有数据集及版本表。服务端生成对象键，上传完成后校验大小和内容摘要，校验通过才标为可用。分片 ETag 不作为整文件 SHA-256。支持断点续传、配额、未完成分片回收和孤立对象对账。
 5. **打通首条业务链。** 用合成 BIM 转换产物注册参考点云，现场点云按文件 ID 提交配准，成果写回 RustFS 并按权限下载。外网客户端通过同源 HTTPS 文件接口分片传输，不返回内网存储地址。保留小文件上传兼容性，不全局取消网关大小限制。
 
 ### 11.3 后续里程碑与验收
 
 | 顺序 | 实施内容 | 通过条件 |
 |---|---|---|
-| P0 任务可靠性 | 持久化任务、尝试、事件与成果引用。幂等键绑定调用方、输入版本和参数。事务内登记待调度事件，租约超时后回收，过期 Worker 不可覆盖新结果 | 重启后记录可查，重复提交不重复发布成果；取消能释放资源；仅有检查点的算法续算，其余按策略重跑；跨项目访问被拒绝 |
-| P1 空间数据 | BIM 语义、坐标系校验、分层分块、LOD、版本化参考地图和节点缓存。粗检索后仅加载候选区，原始点分块验证并流式输出 | 固定场景记录点数、峰值内存、冷/热 P95 与质量差异。先通过千万级测试，再开展亿级压测 |
+| P0-01 任务可靠性（已部署） | 持久化任务、尝试、事件与成果引用。幂等键绑定调用方、输入版本和参数。租约超时可接管 | 六算法内网回归通过，过期执行器拒写在隔离数据库验证 |
+| P0-02 文件生命周期（已部署） | 保护任务与数据集引用，记录回收、恢复及清理事件。对账只读 | 活动输入禁止退役，过期确认返回 409。真实对象存储回归通过 |
+| P1 空间数据（已完成首期） | 分层分块、LOD 与本地缓存已上线。待完善 BIM 语义、坐标系校验和版本化参考地图。粗检索后仅加载候选区，原始点分块验证并流式输出 | 固定场景记录点数、峰值内存、冷/热 P95 与质量差异。先通过千万级测试，再开展亿级压测 |
 | P1 配准 V2 | 保留 FFT 与 VGICP，增加楼层与区域检索、ROI、初始位姿、控制点、退化和多解检测 | 使用独立控制点与现场盲测，单列重复柱网、低重叠及错误接受率。任务完成与质量通过分开，仅 accepted 可自动应用 |
 | P2 工作流与集群 | 编排地图构建、定位、偏差检测与工单流程。按实测瓶颈引入多节点、缓存亲和和可选 GPU，保留单机部署 | 断开计算节点后可恢复，重复事件不重复下发工单，数据库与对象联合恢复后成果可读，旧接口回归通过 |
 

@@ -3,6 +3,12 @@
   "Statement": [
     {
       "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::hdm-artifacts"],
+      "Condition": {"StringEquals": {"s3:prefix": "files/projects/"}}
+    },
+    {
+      "Effect": "Allow",
       "Action": [
         "s3:GetObject",
         "s3:PutObject",

@@ -22,7 +22,7 @@ services:
     volumes:
       - ./local/hdm-data/relay.py:/relay.py:ro
     environment:
-      HDM_BIND: ${HDM_DATA_RELAY_IP:?}
+      HDM_DATA_SUBNET: ${HDM_DATA_SUBNET:?}
       HDM_TARGET: ${HDM_DATA_HOST:?}
       HDM_PG_PORT: ${HDM_PG_PORT:?}
       HDM_S3_PORT: ${HDM_S3_PORT:?}
@@ -30,7 +30,6 @@ services:
       HDM_S3_UPSTREAM: ${HDM_S3_UPSTREAM:?}
     networks:
       hdm-data:
-        ipv4_address: ${HDM_DATA_RELAY_IP:?}
         aliases: ["${HDM_PG_HOST:?}", "${HDM_S3_HOST:?}"]
       hdm-out: {}
 networks:

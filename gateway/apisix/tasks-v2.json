@@ -1,0 +1,38 @@
+{
+  "name": "v1",
+  "target": "hdm-tasks-entry:8080",
+  "health": "/health",
+  "jwt_required": true,
+  "digital_jwt": true,
+  "rate": 12,
+  "burst": 20,
+  "concurrency": 12,
+  "timeout": 30,
+  "routes": [
+    {
+      "id": "read",
+      "methods": [
+        "GET"
+      ],
+      "paths": [
+        "/tasks",
+        "/tasks/:id",
+        "/tasks/:id/results",
+        "/datasets",
+        "/openapi.json"
+      ]
+    },
+    {
+      "id": "write",
+      "methods": [
+        "POST"
+      ],
+      "paths": [
+        "/tasks",
+        "/datasets",
+        "/tasks/:id/cancel",
+        "/tasks/:id/retry"
+      ]
+    }
+  ]
+}

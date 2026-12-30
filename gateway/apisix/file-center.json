@@ -1,0 +1,62 @@
+{
+  "name": "v1",
+  "target": "hdm-center-api:8080",
+  "health": "/health",
+  "rate": 20,
+  "burst": 30,
+  "concurrency": 16,
+  "timeout": 110,
+  "digital_jwt": true,
+  "routes": [
+    {
+      "id": "files-get",
+      "methods": [
+        "GET"
+      ],
+      "paths": [
+        "/projects",
+        "/projects/:project/members",
+        "/projects/:project/files",
+        "/files/:file",
+        "/files/:file/parts/:number",
+        "/files/:file/content",
+        "/projects/openapi.json"
+      ]
+    },
+    {
+      "id": "files-post",
+      "methods": [
+        "POST"
+      ],
+      "paths": [
+        "/projects",
+        "/projects/:project/files",
+        "/files/:file/complete",
+        "/files/:file/restore",
+        "/files/:file/retire",
+        "/files/:file/purge"
+      ]
+    },
+    {
+      "id": "files-put",
+      "methods": [
+        "PUT"
+      ],
+      "paths": [
+        "/projects/:project/members/:user",
+        "/files/:file/parts/:number"
+      ]
+    },
+    {
+      "id": "files-delete",
+      "methods": [
+        "DELETE"
+      ],
+      "paths": [
+        "/projects/:project",
+        "/projects/:project/members/:user",
+        "/files/:file"
+      ]
+    }
+  ]
+}

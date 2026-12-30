@@ -1,3 +1,4 @@
+mod center;
 mod files;
 mod input;
 mod openapi;
@@ -71,6 +72,12 @@ async fn envelope(req: Request, next: Next) -> Response {
         .map(str::to_owned)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
     let r = next.run(req).await;
+    if r.headers()
+        .get("content-type")
+        .is_some_and(|v| v == "application/octet-stream")
+    {
+        return r;
+    }
     let status = r.status();
     let mut value = match axum::body::to_bytes(r.into_body(), 100 << 20).await {
         Ok(b) => serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null),
@@ -166,6 +173,9 @@ fn setting(name: &str, default: usize, limit: usize) -> usize {
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--file-center") {
+        return center::serve().await;
+    }
     if std::env::args().nth(1).as_deref() == Some("--verify-files") {
         files::verify().await.expect("HDM file verification failed");
         return;
@@ -212,6 +222,7 @@ async fn main() {
         .route("/algorithms", get(algorithms))
         .route("/algorithms/{code}", get(algorithm))
         .route("/algorithms/{code}/versions", get(versions))
+        .route("/internal/tasks/{key}", post(tasks::deliver))
         .route("/tasks", get(tasks::list).post(tasks::submit))
         .route("/tasks/{id}", get(tasks::detail).delete(tasks::delete))
         .route("/tasks/{id}/progress", get(tasks::detail))

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(hdm_spatial LANGUAGES CXX)
+find_package(SQLite3 REQUIRED)
+add_library(hdm_spatial STATIC src/index.cpp)
+add_library(hdm::spatial ALIAS hdm_spatial)
+target_include_directories(hdm_spatial PUBLIC include)
+target_compile_features(hdm_spatial PUBLIC cxx_std_20)
+target_link_libraries(hdm_spatial PRIVATE SQLite::SQLite3)

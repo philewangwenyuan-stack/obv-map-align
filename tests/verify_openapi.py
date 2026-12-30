@@ -69,6 +69,12 @@ def operations(doc, bearer=None):
             else:
                 assert op.get("security", doc["security"])
                 assert {"401", "403", "429"}.issubset(op["responses"])
+            if path.startswith("/api/point-cloud-deviation/"):
+                if path.endswith("/analyze"):
+                    assert "202" in op["responses"]
+                    example = op["requestBody"]["content"]["application/json"]["example"]
+                    assert example["aligned_in_metres"] and example["algorithm"] == "point-cloud-deviation"
+                continue
             if path.startswith("/api/v1/"):
                 if not path.endswith("/health"):
                     key = "202" if method == "post" else "200"
@@ -100,7 +106,11 @@ if __name__ == "__main__":
     protected("/openapi.json")
     all_ops = operations(request("/openapi.json"))
     expected = set()
-    for path in sorted((root / "gateway/apisix/services").glob("*.json")):
+    manifests = root / "gateway/apisix/services"
+    paths = sorted(manifests.glob("*.json"))
+    if os.getenv("HDM_DEVIATION") == "1":
+        paths.append(manifests / "extensions/point-cloud-deviation.json")
+    for path in paths:
         manifest = json.loads(path.read_text(encoding="utf-8"))
         if not manifest.get("openapi"):
             continue

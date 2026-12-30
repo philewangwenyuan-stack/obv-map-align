@@ -154,13 +154,17 @@ def configure_route(service, allowed, upstream, prefix, uid, endpoint, *, docs=F
         route["plugins"]["proxy-rewrite"]["headers"]["set"]["X-Platform-Auth"] = "key"
     if docs:
         route["plugins"]["proxy-rewrite"]["headers"]["set"]["X-Docs-Auth"] = "key"
-    if not JWT_ONLY:
+    if not JWT_ONLY and not service.get("jwt_required"):
         request("PUT", "routes/" + uid, route)
     if jwt_enabled(service):
         # Match Authorization before the API-key route, including mixed credentials.
         route["name"] += "-jwt"
         route["priority"] = 100
-        if not JWT_ONLY:
+        if uid.startswith("hdm-deviation-"):
+            route["priority"] = 120
+            if endpoint.get("vars"):
+                route["vars"] = endpoint["vars"]
+        if not JWT_ONLY and not service.get("jwt_required"):
             route["vars"] = [["http_authorization", "~~", ".+"]]
         plugins = route["plugins"]
         del plugins["key-auth"], plugins["consumer-restriction"]
@@ -206,9 +210,76 @@ def configure_docs(services, clients, routes, active):
         routes.add(uid + "-jwt")
 
 
+def configure_tasks(bridge=False):
+    service = json.loads((ROOT / "tasks-v2.json").read_text(encoding="utf-8"))
+    if not jwt_enabled(service) or not all(os.getenv(k) == "1" for k in
+                                           ("HDM_CENTER", "HDM_DEVIATION", "HDM_TASKS")):
+        raise ValueError("Tasks v2 requires JWT and both data services")
+    validate_routes(service, set())
+    upstream = "hdm-tasks"
+    if bridge:
+        service["target"] = "hdm-bridge-entry:8080"
+    request("PUT", "upstreams/" + upstream, {
+        "name": upstream, "type": "roundrobin", "nodes": {service["target"]: 1},
+        "retries": 0, "timeout": {"connect": 5, "send": 10, "read": service["timeout"]},
+    })
+    for _, endpoint in endpoints(service):
+        configure_route(service, [], upstream, "/api/v2", "hdm-tasks-" + endpoint["id"], endpoint)
+
+
+def configure_center():
+    # Independent upstream keeps the existing in-memory task instance untouched.
+    service = json.loads((ROOT / "file-center.json").read_text(encoding="utf-8"))
+    if not jwt_enabled(service) or os.getenv("HDM_CENTER") != "1":
+        raise ValueError("File center requires digital JWT and the data overlay")
+    service["jwt_required"] = True
+    validate_routes(service, set())
+    upstream = "hdm-center-api"
+    request("PUT", "upstreams/" + upstream, {
+        "name": upstream, "type": "roundrobin", "nodes": {service["target"]: 1},
+        "retries": 0, "timeout": {"connect": 5, "send": 90, "read": service["timeout"]},
+    })
+    for _, endpoint in endpoints(service):
+        configure_route(service, [], upstream, "/api/v1", "hdm-" + endpoint["id"], endpoint)
+
+
+def configure_deviation():
+    service = json.loads((ROOT / "point-cloud-deviation.json").read_text(encoding="utf-8"))
+    if not jwt_enabled(service) or os.getenv("HDM_DEVIATION") != "1" or os.getenv("HDM_CENTER") != "1":
+        raise ValueError("Deviation requires digital JWT and the file center")
+    validate_routes(service, set())
+    upstream = "hdm-point-cloud-deviation"
+    request("PUT", "upstreams/" + upstream, {
+        "name": upstream, "type": "roundrobin", "nodes": {service["target"]: 1},
+        "retries": 0, "timeout": {"connect": 5, "send": 30, "read": service["timeout"]},
+    })
+    for _, endpoint in endpoints(service):
+        configure_route(service, [], upstream, "/api/v1", "hdm-deviation-" + endpoint["id"], endpoint)
+    extension = json.loads((ROOT / "services/extensions/point-cloud-deviation.json").read_text(encoding="utf-8"))
+    validate_routes(extension, set())
+    prefix = "/api/" + extension["name"]
+    for _, endpoint in endpoints(extension):
+        configure_route(service, [], upstream, prefix, "hdm-deviation-alias-" + endpoint["id"], endpoint)
+    request("PUT", "routes/hdm-deviation-health", {
+        "name": "hdm-deviation-health", "uri": prefix + "/health", "methods": ["GET"],
+        "upstream_id": upstream, "plugins": {"proxy-rewrite": {
+            "uri": "/health", "headers": {"remove": ["Authorization", "X-API-Key", "Cookie"]}}},
+    })
+    # Read-only replicas pick up the extended registry without disrupting active tasks.
+    for instance in ("hdm-catalog", "hdm-docs"):
+        request("PUT", "upstreams/" + instance, {
+            "name": instance, "type": "roundrobin", "nodes": {instance + ":8080": 1},
+            "retries": 0, "timeout": {"connect": 3, "send": 5, "read": 10},
+        })
+    configure_route(service, [], "hdm-catalog", "/api/v1", "hdm-deviation-catalog", {
+        "methods": ["GET"], "paths": ["/algorithms", "/algorithms/point-cloud-deviation/versions"]})
+    configure_route({**service, "name": "api-docs"}, [], "hdm-docs", "", "hdm-deviation-docs", {
+        "methods": ["GET"], "paths": ["/openapi.json", prefix + "/openapi.json"]}, docs=True)
+
+
 def reconcile():
     clients = load_clients()
-    services = [json.loads(path.read_text()) for path in sorted((ROOT / "services").glob("*.json"))]
+    services = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((ROOT / "services").glob("*.json"))]
     names = set()
     routes = set()
     for service in services:
@@ -243,6 +314,12 @@ def reconcile():
                 request("DELETE", path + "/" + obsolete)
     for service in services:
         configure(service, clients)
+    if os.getenv("HDM_CENTER") == "1":
+        configure_center()
+    if os.getenv("HDM_DEVIATION") == "1":
+        configure_deviation()
+    if os.getenv("HDM_TASKS") == "1":
+        configure_tasks()
     # Retire only this platform's managed routes before removing upstreams.
     active = {"obv-" + name for name in names}
     routes.update(uid + "-health" for uid in active)
@@ -260,7 +337,15 @@ def reconcile():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["init"]:
+    if sys.argv[1:] == ["tasks-bridge"]:
+        configure_tasks(bridge=True)
+    elif sys.argv[1:] == ["tasks"]:
+        configure_tasks()
+    elif sys.argv[1:] == ["deviation"]:
+        configure_deviation()
+    elif sys.argv[1:] == ["center"]:
+        configure_center()
+    elif sys.argv[1:] == ["init"]:
         load_clients()
         if not ADMIN.exists():
             ADMIN.write_text(secrets.token_hex(32))

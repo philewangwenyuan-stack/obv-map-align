@@ -13,6 +13,8 @@ internal = os.getenv("GUIDE_TEST_INTERNAL") == "1"
 host = "http://docs-check:8080" if internal else os.getenv("REG_HOST","").rstrip("/")
 services = ["workface-split", "workorder-dispatch", "map-align", "obv-pcd",
             "point-cloud-registration", "v1"]
+if os.getenv("HDM_DEVIATION") == "1":
+    services.append("point-cloud-deviation")
 
 
 def send(path, body=None, content="application/json", anonymous=False):
@@ -146,6 +148,12 @@ if __name__ == "__main__":
         tag=doc["tags"][0]
         assert tag in all_docs["tags"] and tag["x-guide-version"]==doc["info"]["version"],name
         coverage(doc)
+        if name == "point-cloud-deviation":
+            # The published UUIDs are placeholders. Exercise real uploads via verify_deviation.py.
+            assert "footprint_m" in tag["description"]
+            assert "/api/point-cloud-deviation/v1/analyze" in doc["paths"]
+            print(name, "guide OK")
+            continue
         text=tag["description"]
         if "```python" in text:
             check_upload(name,text)

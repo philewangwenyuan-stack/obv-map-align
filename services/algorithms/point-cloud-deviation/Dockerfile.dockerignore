@@ -1,0 +1,9 @@
+**
+!runtime/
+!api-docs/src/guides/point-cloud-deviation.md
+!algorithms/point-cloud-deviation/
+**/target
+**/build
+**/__pycache__
+**/*.pcd
+**/stage.*/

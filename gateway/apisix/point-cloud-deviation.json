@@ -1,0 +1,135 @@
+{
+  "name": "v1",
+  "target": "hdm-deviation-entry:8080",
+  "health": "/health",
+  "jwt_required": true,
+  "digital_jwt": true,
+  "rate": 8,
+  "burst": 16,
+  "concurrency": 10,
+  "timeout": 60,
+  "algorithm": {
+    "code": "point-cloud-deviation",
+    "title": "三维点云偏差分析",
+    "version": "1.0.0",
+    "inputs": [
+      "project_id",
+      "reference_file_id",
+      "aligned_file_id"
+    ],
+    "parameters": [
+      "min_mm",
+      "max_mm",
+      "min_points",
+      "radius_m",
+      "max_clusters",
+      "heat_max_mm",
+      "footprint_m",
+      "z_range_m",
+      "buffer_m"
+    ]
+  },
+  "routes": [
+    {
+      "id": "info",
+      "methods": [
+        "GET"
+      ],
+      "paths": [
+        "/algorithms/point-cloud-deviation",
+        "/algorithms/point-cloud-deviation/openapi.json"
+      ]
+    },
+    {
+      "id": "submit",
+      "methods": [
+        "POST"
+      ],
+      "paths": [
+        "/algorithms/point-cloud-deviation/tasks"
+      ]
+    },
+    {
+      "id": "dispatch",
+      "methods": [
+        "POST"
+      ],
+      "paths": [
+        "/tasks"
+      ],
+      "vars": [
+        [
+          "http_x_hdm_algorithm",
+          "==",
+          "point-cloud-deviation"
+        ]
+      ]
+    },
+    {
+      "id": "status",
+      "methods": [
+        "GET"
+      ],
+      "paths": [
+        "/tasks/:id",
+        "/tasks/:id/results",
+        "/tasks/:id/progress"
+      ],
+      "vars": [
+        [
+          "uri",
+          "~~",
+          "^/api/v1/tasks/dev-[0-9a-f-]{36}(/(results|progress))?$"
+        ]
+      ]
+    },
+    {
+      "id": "cancel",
+      "methods": [
+        "POST"
+      ],
+      "paths": [
+        "/tasks/:id/cancel"
+      ],
+      "vars": [
+        [
+          "uri",
+          "~~",
+          "^/api/v1/tasks/dev-[0-9a-f-]{36}/cancel$"
+        ]
+      ]
+    },
+    {
+      "id": "retry",
+      "methods": [
+        "POST"
+      ],
+      "paths": [
+        "/tasks/:id/retry"
+      ],
+      "vars": [
+        [
+          "uri",
+          "~~",
+          "^/api/v1/tasks/dev-[0-9a-f-]{36}/retry$"
+        ]
+      ]
+    },
+    {
+      "id": "remove",
+      "methods": [
+        "DELETE"
+      ],
+      "paths": [
+        "/tasks/:id"
+      ],
+      "vars": [
+        [
+          "uri",
+          "~~",
+          "^/api/v1/tasks/dev-[0-9a-f-]{36}$"
+        ]
+      ]
+    }
+  ]
+}

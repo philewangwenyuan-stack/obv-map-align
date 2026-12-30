@@ -1,4 +1,8 @@
+mod center;
+#[cfg(test)]
+mod lab;
 mod storage;
+mod tasks;
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Request, State},
@@ -24,6 +28,7 @@ struct Data {
     store: storage::Storage,
     token: String,
     slots: tokio::sync::Semaphore,
+    streams: Arc<tokio::sync::Semaphore>,
 }
 type Shared = Arc<Data>;
 
@@ -187,16 +192,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("schema current");
         return Ok(());
     }
-    assert_eq!(mode, "serve");
+    if mode == "task-count" {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM hdm.tasks WHERE status IN ('QUEUED','RUNNING')",
+        )
+        .fetch_one(&db)
+        .await?;
+        println!("active={n}");
+        return Ok(());
+    }
+    if mode == "reconcile" {
+        storage::Storage::new(&std::fs::read(ca)?)?
+            .reconcile(&db)
+            .await
+            .map_err(|_| "reconciliation incomplete or discrepancies found")?;
+        return Ok(());
+    }
+    if mode == "tasks" {
+        return tasks::serve(db).await;
+    }
+    assert!(matches!(mode.as_str(), "serve" | "center"));
     let state = Arc::new(Data {
         db,
         store: storage::Storage::new(&std::fs::read(ca)?)?,
         token: secret("token"),
         slots: tokio::sync::Semaphore::new(4),
+        streams: Arc::new(tokio::sync::Semaphore::new(4)),
     });
-    let app = Router::new()
-        .route("/v1/files", post(upload))
-        .route("/v1/files/{id}", get(download).delete(remove))
+    let routes = if mode == "center" {
+        sqlx::query("SELECT id FROM hdm.project_files LIMIT 0")
+            .execute(&state.db)
+            .await?;
+        center::router(state.clone())
+    } else {
+        Router::new()
+            .route("/v1/files", post(upload))
+            .route("/v1/files/{id}", get(download).delete(remove))
+    };
+    let app = routes
         .layer(DefaultBodyLimit::max(MAX))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .route("/health", get(ready))

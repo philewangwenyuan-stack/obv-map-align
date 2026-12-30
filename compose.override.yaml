@@ -22,12 +22,16 @@ services:
       gateway: {condition: service_healthy}
       sync: {condition: service_completed_successfully}
     # 公网入口走 frp 隧道（外网 8443 → frpc → caddy:443），因此不向宿主发布端口。
-    networks: [default]
+    networks: [default, new-api-upstream]
     environment:
       # Caddyfile 通过 {$OBV_PUBLIC_DOMAIN} 读取
       OBV_PUBLIC_DOMAIN: "${OBV_PUBLIC_DOMAIN:?set OBV_PUBLIC_DOMAIN}"
+      OBV_NEW_API_SITE: "${OBV_NEW_API_SITE:-disabled}"
+      OBV_NEW_API_DOMAIN: "${OBV_NEW_API_DOMAIN:-}"
+      OBV_NEW_API_UPSTREAM: "${OBV_NEW_API_UPSTREAM:-}"
     volumes:
       - ./local/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./local/caddy/sites:/etc/caddy/sites:ro
       # 只挂载证书目录，避免把 api-keys / jwt-key 暴露给代理容器
       - ./secrets/tls:/certs:ro
       - caddy-data:/data
@@ -94,3 +98,8 @@ services:
 volumes:
   caddy-data:
   caddy-config:
+
+networks:
+  new-api-upstream:
+    external: true
+    name: "${OBV_NEW_API_NETWORK:-new-api_default}"

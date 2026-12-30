@@ -1,5 +1,7 @@
 """Offline APISIX reconciliation with the actual service manifests."""
 import os
+import json
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -10,6 +12,60 @@ import sync
 
 
 class Routes(unittest.TestCase):
+    def test_tasks_bridge_keeps_jwt_and_paths(self):
+        env = dict(OBV_DIGITAL_JWT="1", HDM_TASKS="1", HDM_CENTER="1", HDM_DEVIATION="1")
+        calls = {}
+        with patch.dict(os.environ, env), patch.object(sync, "JWT_ONLY", False), \
+                patch.object(sync, "request", lambda m, p, body: calls.update({p: body})):
+            sync.configure_tasks()
+            original = {k: v for k, v in calls.items() if k.startswith("routes/")}
+            self.assertEqual(len(original), 2)
+            self.assertIn("hdm-tasks-entry:8080", calls["upstreams/hdm-tasks"]["nodes"])
+            calls.clear()
+            sync.configure_tasks(bridge=True)
+            self.assertIn("hdm-bridge-entry:8080", calls.pop("upstreams/hdm-tasks")["nodes"])
+            self.assertEqual(calls, original)
+            for route in calls.values():
+                self.assertIn("obv_jwt", str(route["plugins"]))
+                self.assertTrue(all(uri.startswith("/api/v2/") for uri in route["uris"]))
+
+    def test_deviation_scope(self):
+        calls = {}
+        env = {"OBV_DIGITAL_JWT": "1", "HDM_CENTER": "1", "HDM_DEVIATION": "1"}
+        with patch.dict(os.environ, env), patch.object(sync, "JWT_ONLY", False), \
+                patch.object(sync, "request", lambda m, p, body: calls.update({p: body})):
+            sync.configure_deviation()
+        dispatch = calls["routes/hdm-deviation-dispatch-jwt"]
+        self.assertEqual(dispatch["vars"], [["http_x_hdm_algorithm", "==", "point-cloud-deviation"]])
+        pattern = calls["routes/hdm-deviation-status-jwt"]["vars"][0][2]
+        self.assertRegex("/api/v1/tasks/dev-" + "a"*36 + "/results", pattern)
+        self.assertNotRegex("/api/v1/tasks/" + "a"*36, pattern)
+        for path, route in calls.items():
+            if path.startswith("routes/") and not path.endswith("-health"):
+                self.assertTrue(path.endswith("-jwt"))
+                self.assertIn("obv_jwt", str(route["plugins"]))
+
+    def test_file_center_contract(self):
+        calls = {}
+        env = {"OBV_DIGITAL_JWT": "1", "HDM_CENTER": "1"}
+        with patch.dict(os.environ, env), patch.object(sync, "JWT_ONLY", False), \
+                patch.object(sync, "request", lambda m, p, body: calls.update({p: body})):
+            sync.configure_center()
+        spec = json.loads((sync.ROOT.parents[1] / "services/platform/unified-api/src/center.json")
+                          .read_text(encoding="utf-8"))
+        expected = {(path, method) for path, item in spec["paths"].items() for method in item}
+        expected.add(("/api/v1/projects/openapi.json", "get"))
+        actual = set()
+        for name, route in calls.items():
+            if name.startswith("routes/"):
+                self.assertTrue(name.endswith("-jwt"))
+                self.assertIn("obv_jwt", str(route["plugins"]))
+                self.assertNotIn("key-auth", route["plugins"])
+                self.assertEqual(route["upstream_id"], "hdm-center-api")
+                for path in route["uris"]:
+                    actual.add((re.sub(r":(\w+)", r"{\1}", path), route["methods"][0].lower()))
+        self.assertEqual(expected, actual)
+
     def run_sync(self, only, jwt):
         calls = []
 

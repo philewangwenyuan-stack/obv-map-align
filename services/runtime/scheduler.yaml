@@ -6,6 +6,13 @@ max_queued: 24
 sync_wait_s: 10
 async_wait_s: 120
 algorithms:
+  point-cloud-deviation:
+    min_workers: 0
+    max_workers: 1
+    threads: 1
+    memory_mib: 1536
+    idle_s: 120
+    queue: 3
   workface-split:
     min_workers: 0
     max_workers: 2

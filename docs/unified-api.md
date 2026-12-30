@@ -1,5 +1,17 @@
 # 统一算法与任务 API
 
+六个算法的持久化任务、项目文件 ID 和版本管理见 [V2 指南](tasks-v2.md)。下文为 V1 兼容接口。
+
+### 点云偏差分析扩展
+
+启用文件服务叠加层后，`GET /api/v1/algorithms` 可查到 `point-cloud-deviation`。项目文件任务使用 `POST /api/v1/algorithms/point-cloud-deviation/tasks`，或在 `POST /api/v1/tasks` 增加 `X-HDM-Algorithm: point-cloud-deviation`。提交 JSON 中填写 algorithm、project_id、reference_file_id、aligned_file_id、aligned_in_metres 和可选 parameters。示例、限制和输出见[偏差引擎文档](../services/algorithms/point-cloud-deviation/README.md)。
+
+使用 data.poll 查询 dev- 前缀的任务。GET /results、POST /cancel、POST /retry 和 DELETE 按任务路径操作。成功结果的 files 和 report_file_id 是项目文件 ID。当前列表仍由原实例返回，偏差任务请按 ID 查询。在线指南为 `/docs/point-cloud-deviation`，规范为 `/api/v1/algorithms/point-cloud-deviation/openapi.json`。
+
+### 原有任务接口
+
+[统一文件中心](file-center.md) 同样使用 `/api/v1`。项目、文件与续传操作的独立规范位于 `/api/v1/projects/openapi.json`。算法任务仍按原表单提交。
+
 新业务从 APISIX 的 `/api/v1` 接入。在线调试打开 `/docs/v1`，下载 OpenAPI 3.1 使用 `/api/v1/openapi.json`。已有的三套算法路径、同步调用和返回结构保持兼容。地图放置仍走原 `/api/map-align/v1/place`。
 
 ## Postman 调用

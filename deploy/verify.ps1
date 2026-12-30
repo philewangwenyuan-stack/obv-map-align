@@ -73,8 +73,14 @@ try {
         "$($required.Count) 个核心容器在运行"
     }
     Check 'frpc 隧道已建立' {
-        $log = (docker logs obv-algorithm-platform-frpc-1 2>&1) -join "`n"
-        if ($log -notmatch 'start proxy success') { throw '日志中未出现 start proxy success' }
+        $events = docker compose logs --no-color --tail 300 frpc 2>&1
+        if ($LASTEXITCODE) { throw '无法读取 frpc 日志' }
+        $latest = $events | Where-Object {
+            $_ -match 'start proxy success|start error|connect to server error|login to server failed|try to connect to server|control is closed'
+        } | Select-Object -Last 1
+        if (-not $latest -or $latest -notmatch 'start proxy success') {
+            throw 'frpc 最近一次连接未确认成功，请核查控制端口和公网探测'
+        }
         'start proxy success'
     }
 
@@ -124,6 +130,9 @@ try {
         }
         Check '响应头无代理标识' {
             $headers = (curl.exe @wan -sS -D - -o NUL -m 20 "$publicBase/health" 2>&1) -join "`n"
+            if ($LASTEXITCODE -or $headers -notmatch '(?m)^HTTP/\S+\s+200\b') {
+                throw '公网未返回 HTTP 200，无法验证响应头'
+            }
             foreach ($leak in @('Via:', 'Server:')) {
                 if ($headers -match "(?m)^$leak") { throw "响应头泄露 $leak" }
             }

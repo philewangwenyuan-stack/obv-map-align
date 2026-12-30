@@ -1,5 +1,6 @@
 x-data: &data
-  image: hdm-data:0.1.0
+  image: hdm-data:0.4.0
+  pull_policy: never
   networks: [hdm-data]
   read_only: true
   cap_drop: [ALL]
@@ -14,43 +15,206 @@ x-data: &data
     HDM_DATABASE: ${HDM_DATABASE:-hdm_algorithm}
     HDM_CA_FILE: /run/hdm-trust/ca.crt
 
+x-catalog: &catalog
+  read_only: true
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 128m
+  tmpfs: ["/manifests:size=1048576,mode=1777"]
+  volumes:
+    - ./gateway/apisix/services:/registry:ro
+  entrypoint: ["/bin/sh", "-ec"]
+
+x-persistent-tasks: &persistent-tasks
+  <<: *data
+  image: hdm-spatial-tasks:1.0.1
+  command: [tasks]
+  depends_on: [hdm-task-adapter, hdm-center, hdm-task-deviation, hdm-inspection]
+  restart: unless-stopped
+  mem_limit: 768m
+  networks:
+    hdm-front:
+      aliases: [hdm-tasks-entry]
+    hdm-data: {}
+    algorithms: {}
+  environment: &persistent-env
+    <<: *pg
+    HDM_PG_USER: hdm_files
+    HDM_TASK_BIND: hdm-tasks-entry:8080
+    HDM_CENTER_URL: http://hdm-center:8080
+    HDM_ADAPTER_URL: http://hdm-task-adapter:8080
+    HDM_INSPECTION_URL: http://hdm-inspection-entry:8080
+    HDM_DEV_URL: http://hdm-task-deviation-entry:8080
+    HDM_BIM_URL: http://obv-pcd:8080
+    HDM_REG_URL: http://point-cloud-registration:8080
+  secrets:
+    - source: hdm-files
+      target: pg
+    - source: hdm-token
+      target: token
+
+x-deviation: &deviation
+  image: hdm-point-cloud-deviation:2.0.1
+  depends_on:
+    redis-task: {condition: service_healthy}
+    hdm-center: {condition: service_started}
+  networks:
+    hdm-front:
+      aliases: [hdm-deviation-entry]
+    hdm-data: {}
+    tasks: {}
+    metrics:
+      aliases: [hdm-deviation-metrics]
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 1536m
+  cpus: 1
+  pids_limit: 32
+  tmpfs:
+    - /tmp:size=805306368,mode=1777,noexec,nosuid,nodev
+  environment: &deviation-env
+    HDM_CENTER_URL: http://hdm-center:8080
+    DEVIATION_BIND: hdm-deviation-entry:8080
+    DEVIATION_METRICS_BIND: hdm-deviation-metrics:8080
+    ALGO_REDIS: redis://redis-task:6379/
+    ALGO_CONFIG: /etc/algo/scheduler.yaml
+  volumes:
+    - ${ALGO_CONFIG_PATH:-./services/runtime/scheduler.yaml}:/etc/algo/scheduler.yaml:ro
+  secrets:
+    - source: hdm-token
+      target: hdm-token
+
 services:
-  platform-api:
-    environment:
-      HDM_FILES_URL: http://hdm-files:8080
-    secrets:
-      - source: hdm-token
-        target: hdm-token
-  hdm-check:
-    profiles: [verification]
-    image: hdm-platform-check:0.1.0
-    build: ./services/platform/unified-api
-    command: ["--verify-files"]
-    networks: [hdm-data]
+  hdm-task-adapter:
+    image: &adapter-image hdm-unified-api:0.4.0
+    pull_policy: never
+    networks: [algorithms]
+    restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
     environment:
-      HDM_FILES_URL: http://hdm-files:8080
+      TASK_INPUT_MIB: "128"
+    volumes:
+      - ./gateway/apisix/services:/manifests:ro
+  hdm-tasks:
+    <<: *persistent-tasks
+    pull_policy: build
+    build:
+      context: ./services
+      dockerfile: algorithms/point-cloud-spatial/Dockerfile
+    environment:
+      <<: *persistent-env
+      HDM_SPATIAL_ROLE: api
+    depends_on: [hdm-spatial, hdm-task-adapter, hdm-center, hdm-task-deviation, hdm-inspection]
+  hdm-spatial:
+    <<: *persistent-tasks
+    depends_on: [hdm-center]
+    networks: [hdm-data]
+    cpus: 1
+    mem_limit: 768m
+    environment:
+      <<: *persistent-env
+      HDM_SPATIAL_ROLE: worker
+      TMPDIR: /var/lib/hdm-spatial
+    volumes:
+      - ./secrets/hdm-trust:/run/hdm-trust:ro
+      - spatial-cache:/var/lib/hdm-spatial
+  hdm-task-bridge:
+    <<: *persistent-tasks
+    pull_policy: never
+    profiles: [rollout]
+    restart: "no"
+    networks:
+      hdm-front:
+        aliases: [hdm-bridge-entry]
+      hdm-data: {}
+    environment:
+      <<: *persistent-env
+      HDM_TASK_BIND: hdm-bridge-entry:8080
+      HDM_TASK_BRIDGE: "1"
+  hdm-catalog:
+    <<: *catalog
+    image: obv-platform-api:platform
+    networks: [hdm-front]
+    command:
+      - ln -s /registry/*.json /registry/extensions/point-cloud-deviation.json /manifests/ && exec platform-api
+  hdm-docs:
+    <<: *catalog
+    image: obv-api-docs:platform
+    networks: [hdm-front, algorithms]
+    command:
+      - ln -s /registry/*.json /registry/extensions/point-cloud-deviation.json /manifests/ && exec api-docs
+  gateway:
+    networks: [hdm-front]
+  sync:
+    environment:
+      HDM_TASKS: "1"
+      HDM_CENTER: "1"
+      HDM_DEVIATION: "1"
+  point-cloud-deviation:
+    <<: *deviation
+    build:
+      context: ./services
+      dockerfile: algorithms/point-cloud-deviation/Dockerfile
+  # Persistent deliveries need separate IDs and must survive a V1 rollout.
+  hdm-task-deviation:
+    <<: *deviation
+    pull_policy: never
+    networks:
+      hdm-front:
+        aliases: [hdm-task-deviation-entry]
+      hdm-data: {}
+      tasks: {}
+      metrics:
+        aliases: [hdm-task-deviation-metrics]
+    environment:
+      <<: *deviation-env
+      DEVIATION_BIND: hdm-task-deviation-entry:8080
+      DEVIATION_METRICS_BIND: hdm-task-deviation-metrics:8080
+  hdm-inspection:
+    <<: *deviation
+    pull_policy: never
+    networks:
+      hdm-front:
+        aliases: [hdm-inspection-entry]
+      hdm-data: {}
+      tasks: {}
+      metrics:
+        aliases: [hdm-inspection-metrics]
+    environment:
+      <<: *deviation-env
+      HDM_INSPECTION_V2: "1"
+      DEVIATION_BIND: hdm-inspection-entry:8080
+      DEVIATION_METRICS_BIND: hdm-inspection-metrics:8080
+  hdm-center-api:
+    build: ./services/platform/unified-api
+    image: *adapter-image
+    command: ["--file-center"]
+    networks: [hdm-front, hdm-data]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    environment:
+      HDM_CENTER_URL: http://hdm-center:8080
     secrets:
       - source: hdm-token
         target: hdm-token
-  hdm-migrate:
+  hdm-center: &center
     <<: *data
-    profiles: [migration]
-    command: [migrate]
-    environment:
-      <<: *pg
-      HDM_PG_USER: hdm_migrator
-    secrets:
-      - source: hdm-migrator
-        target: pg
-  hdm-files:
-    <<: *data
-    build: ./services/platform/hdm-data
-    restart: unless-stopped
+    command: [center]
     depends_on: [hdm-egress]
+    restart: unless-stopped
+    mem_limit: 512m
     environment:
+      HDM_TRASH_DAYS: ${HDM_TRASH_DAYS:-30}
+      HDM_UPLOAD_IDLE_DAYS: ${HDM_UPLOAD_IDLE_DAYS:-14}
       <<: *pg
       HDM_PG_USER: hdm_files
       HDM_S3_HOST: ${HDM_S3_HOST:?}
@@ -65,6 +229,56 @@ services:
         target: s3
       - source: hdm-token
         target: token
+  platform-api:
+    environment:
+      HDM_FILES_URL: http://hdm-files:8080
+    secrets:
+      - source: hdm-token
+        target: hdm-token
+  hdm-check:
+    profiles: [verification]
+    image: *adapter-image
+    pull_policy: never
+    command: ["--verify-files"]
+    networks: [hdm-data]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HDM_FILES_URL: http://hdm-files:8080
+    secrets:
+      - source: hdm-token
+        target: hdm-token
+  hdm-migrate:
+    <<: *data
+    build: ./services/platform/hdm-data
+    profiles: [migration]
+    command: [migrate]
+    environment:
+      <<: *pg
+      HDM_PG_USER: hdm_migrator
+    secrets:
+      - source: hdm-migrator
+        target: pg
+  hdm-files:
+    <<: *center
+    command: [serve]
+    mem_limit: 256m
+  hdm-reconcile:
+    <<: *center
+    profiles: [verification]
+    restart: "no"
+    command: [reconcile]
+    secrets:
+      - source: hdm-files
+        target: pg
+      - source: hdm-s3
+        target: s3
+volumes:
+  spatial-cache:
+networks:
+  hdm-front:
+    internal: true
 secrets:
   hdm-token:
     file: ./secrets/hdm-token

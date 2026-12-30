@@ -1,0 +1,1384 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "HDM算法平台 · 统一文件中心",
+    "version": "1.0.0",
+    "description": "先创建项目并分配成员。登记文件后按编号上传，查询 uploaded 跳过已确认分片。提交 complete 后轮询至 ready，再下载。failed 表示摘要不匹配，请删除后重新上传。"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "DigitalBearer": []
+    }
+  ],
+  "paths": {
+    "/api/v1/projects": {
+      "get": {
+        "operationId": "hdm_projects",
+        "summary": "列出我的项目",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "description": "跳过的条数，每页最多 100 条",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      },
+      "post": {
+        "operationId": "hdm_createProject",
+        "summary": "创建项目并成为负责人",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "项目名称",
+                    "maxLength": 120
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}": {
+      "delete": {
+        "operationId": "hdm_deleteProject",
+        "summary": "删除空项目，仅负责人",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "description": "项目 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/members": {
+      "get": {
+        "operationId": "hdm_members",
+        "summary": "查询成员，仅负责人",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "description": "项目 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/members/{user}": {
+      "put": {
+        "operationId": "hdm_grant",
+        "summary": "添加成员或修改权限，仅负责人",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "description": "项目 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "description": "JWT 用户标识，不含 jwt: 前缀",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "viewer",
+                      "editor"
+                    ],
+                    "description": "只读或可上传"
+                  }
+                },
+                "required": [
+                  "role"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "hdm_revoke",
+        "summary": "移除成员，仅负责人",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "description": "项目 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "description": "JWT 用户标识，不含 jwt: 前缀",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/files": {
+      "get": {
+        "operationId": "hdm_files",
+        "summary": "列出项目文件和上传状态",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "description": "项目 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "description": "跳过的条数，每页最多 100 条",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      },
+      "post": {
+        "operationId": "hdm_initiate",
+        "summary": "创建上传会话并分配永久文件 ID",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "description": "项目 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "原始文件名，不含路径",
+                    "maxLength": 255
+                  },
+                  "size": {
+                    "type": "integer",
+                    "description": "总字节数",
+                    "minimum": 1,
+                    "maximum": 68719476736
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "description": "整文件 SHA-256",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "name",
+                  "size",
+                  "sha256"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/{file}": {
+      "get": {
+        "operationId": "hdm_metadata",
+        "summary": "查询文件信息和已确认分片",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "hdm_deleteFile",
+        "summary": "取消未完成上传，或将无引用的已完成文件移入回收站",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        },
+        "description": "数据集或任务引用返回 409。回收站默认保留 30 天，期间仍计入配额。"
+      }
+    },
+    "/api/v1/files/{file}/complete": {
+      "post": {
+        "operationId": "hdm_complete",
+        "summary": "提交异步整文件校验",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      }
+    },
+    "/api/v1/files/{file}/parts/{number}": {
+      "put": {
+        "operationId": "hdm_uploadPart",
+        "summary": "上传或重试单个分片",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "description": "分片编号，从 1 开始",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Part-SHA256",
+            "description": "本片 SHA-256 小写十六进制",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "每片 8388608 字节，末片取余量"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "hdm_downloadPart",
+        "summary": "下载已就绪文件的单个分片",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "description": "分片编号，从 1 开始",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "二进制内容",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      }
+    },
+    "/api/v1/files/{file}/content": {
+      "get": {
+        "operationId": "hdm_downloadFile",
+        "summary": "按顺序流式下载完整文件",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "二进制内容",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        }
+      }
+    },
+    "/api/v1/files/{file}/restore": {
+      "post": {
+        "operationId": "file_restore",
+        "summary": "从回收站恢复文件或未完成上传",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        },
+        "description": "在物理清理前恢复原状态"
+      }
+    },
+    "/api/v1/files/{file}/retire": {
+      "post": {
+        "operationId": "file_retire",
+        "summary": "项目所有者确认退役，活动输入始终拒绝",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        },
+        "description": "必须回传最新文件状态中的 sha256 和 references，保留历史摘要，引用可能变为不可用。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "sha256",
+                  "references"
+                ],
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "description": "当前文件摘要"
+                  },
+                  "references": {
+                    "$ref": "#/components/schemas/FileReferences"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/{file}/purge": {
+      "post": {
+        "operationId": "file_purge",
+        "summary": "项目所有者确认永久清除回收站文件",
+        "tags": [
+          "统一文件中心"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "文件 UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "输入或长度无效"
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "403": {
+            "description": "角色权限不足"
+          },
+          "404": {
+            "description": "不存在或不属于项目"
+          },
+          "409": {
+            "description": "状态、配额或分片冲突"
+          },
+          "413": {
+            "description": "超过分片上限"
+          },
+          "422": {
+            "description": "分片摘要不匹配"
+          },
+          "429": {
+            "description": "过于频繁"
+          },
+          "502": {
+            "description": "存储服务不可用"
+          },
+          "503": {
+            "description": "数据库不可用"
+          }
+        },
+        "description": "必须回传最新文件状态中的 sha256 和 references，保留历史摘要，引用可能变为不可用。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "sha256",
+                  "references"
+                ],
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "description": "当前文件摘要"
+                  },
+                  "references": {
+                    "$ref": "#/components/schemas/FileReferences"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "DigitalBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "FileReply": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "项目或文件 ID"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "uploading",
+                  "verifying",
+                  "ready",
+                  "failed",
+                  "deleting",
+                  "trashed"
+                ]
+              },
+              "part_count": {
+                "type": "integer"
+              },
+              "part_size": {
+                "type": "integer"
+              },
+              "uploaded": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "description": "已确认分片编号"
+              },
+              "references": {
+                "$ref": "#/components/schemas/FileReferences"
+              },
+              "purge_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "回收站到期时间，由状态接口返回"
+              }
+            }
+          }
+        }
+      },
+      "FileReferences": {
+        "type": "object",
+        "required": [
+          "active",
+          "inputs",
+          "outputs",
+          "versions"
+        ],
+        "properties": {
+          "active": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "活动任务输入引用"
+          },
+          "inputs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "全部任务输入引用"
+          },
+          "outputs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "任务成果引用"
+          },
+          "versions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "数据集版本引用"
+          }
+        }
+      }
+    }
+  }
+}

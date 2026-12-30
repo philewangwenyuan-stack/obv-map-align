@@ -5,6 +5,9 @@
 	auto_https off
 }
 
+# 仅在本地部署启用时加载 New API 的独立站点。
+import sites/{$OBV_NEW_API_SITE:disabled}/*.caddy
+
 # 对外地址由 .env 的 OBV_PUBLIC_DOMAIN 注入，默认 https://<domain>（标准 443）
 https://{$OBV_PUBLIC_DOMAIN} {
 	tls /certs/fullchain.pem /certs/privkey.pem

@@ -63,6 +63,9 @@ call(api, expected=401, auth=None)
 codes = {item['code'] for item in call(api)['items']}
 pcd = 'point-cloud-registration'
 assert {pcd, 'map-align', 'obv-pcd', 'workface-split', 'workorder-dispatch'} <= codes
+if os.getenv('HDM_DEVIATION') == '1':
+    assert 'point-cloud-deviation' in codes
+    assert call(api+'/point-cloud-deviation/versions')['default']=='1.0.0'
 split = dict(surface_id='demo', polygon=[[0,0],[12,0],[12,1],[0,1]],
              width_m=1, overlap=0, wall_clearance_m=0, max_area_m2=4)
 path = call(tasks, 'POST', dict(algorithm='workface-split', inputs=dict(request=split)), 202)['poll']

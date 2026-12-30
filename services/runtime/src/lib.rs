@@ -68,6 +68,7 @@ pub fn init(name: &'static str) -> &'static Config {
                 .unwrap_or(default)
         };
         let (wk, th, cap) = match name {
+            "point-cloud-deviation" => ("DEVIATION_WORKERS", "DEVIATION_THREADS", 1),
             "map-align" => ("OBV_WORKERS", "OBV_SOLVER_THREADS", 16),
             "point-cloud-registration" => ("PCD_WORKERS", "PCD_THREADS", 8),
             "workface-split" => ("SPLIT_WORKERS", "SPLIT_THREADS", 8),
